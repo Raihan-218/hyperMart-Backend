@@ -113,21 +113,33 @@ userSchema.methods.isPasswordCorrect = async function (password) {
 };
 
 userSchema.methods.generateAccessToken = function () {
+  const secret = process.env.AccessTokenSecret;
+  const expiresIn = process.env.AccessTokenExpiry;
+  if (!secret || !expiresIn) {
+    throw new Error('Access token configuration is incomplete');
+  }
+
   return jwt.sign({
     _id: this._id,
     fullName: this.fullName,
     email: this.email,
     phoneNumber: this.phoneNumber
-  }, process.env.AccessTokenSecret, {
-    expiresIn: process.env.AccessTokenExpiry
+  }, secret, {
+    expiresIn
   });
 };
 
 userSchema.methods.generateRefreshToken = function () {
+  const secret = process.env.RefreshTokenSecret;
+  const expiresIn = process.env.RefreshTokenExpiry;
+  if (!secret || !expiresIn) {
+    throw new Error('Refresh token configuration is incomplete');
+  }
+
   return jwt.sign({
     _id: this._id
-  }, process.env.RefreshTokenSecret, {
-    expiresIn: process.env.RefreshTokenExpiry
+  }, secret, {
+    expiresIn
   });
 };
 
