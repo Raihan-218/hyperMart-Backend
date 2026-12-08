@@ -5,6 +5,12 @@ import { User } from '../db/users.models.js';
 import { Product } from '../db/products.model.js';
 import { Order } from '../db/orders.model.js';
 
+const authCookieOptions = {
+  httpOnly: true,
+  secure: true,
+  sameSite: 'none'
+};
+
 const emailVerificationEnabled = () => process.env.EMAIL_VERIFICATION_ENABLED === 'true';
 
 const generateRefreshTokenandAccessToken = async (userId) => {
@@ -204,14 +210,9 @@ export const userLogin = async (req, res) => {
     delete loggedInUser.createdAt;
     delete loggedInUser.updatedAt;
 
-    const options = {
-      httpOnly: true,
-      secure: true
-    };
-
     return res.status(200)
-      .cookie('accessToken', accessToken, options)
-      .cookie('refreshToken', refreshToken, options)
+      .cookie('accessToken', accessToken, authCookieOptions)
+      .cookie('refreshToken', refreshToken, authCookieOptions)
       .json({
         user: loggedInUser,
         accessToken,
@@ -233,14 +234,9 @@ export const userLogOut = async (req, res) => {
     new: true
   });
 
-  const options = {
-    httpOnly: true,
-    secure: true
-  };
-
   return res.status(200)
-    .clearCookie('accessToken', options)
-    .clearCookie('refreshToken', options)
+    .clearCookie('accessToken', authCookieOptions)
+    .clearCookie('refreshToken', authCookieOptions)
     .json({ message: 'User logged out' });
 };
 
@@ -468,14 +464,9 @@ export const deleteUser = async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const options = {
-      httpOnly: true,
-      secure: true
-    };
-
     return res.status(200)
-      .clearCookie('refreshToken', options)
-      .clearCookie('accessToken', options)
+      .clearCookie('refreshToken', authCookieOptions)
+      .clearCookie('accessToken', authCookieOptions)
       .json({ message: 'Profile deleted successfully' });
   } catch (error) {
     console.log('Error:', error);
