@@ -171,9 +171,9 @@ export const resendVerificationEmail = async (req, res) => {
 
 export const userLogin = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
 
-    if (!email || !password) {
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ message: 'All fields are required' });
     }
 
@@ -219,7 +219,7 @@ export const userLogin = async (req, res) => {
         message: 'User login successful'
       });
   } catch (error) {
-    console.log('Error:', error);
+    console.error('Login Error:', error);
     return res.status(500).json({ message: 'Internal Server Error' });
   }
 };
