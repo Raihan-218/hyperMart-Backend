@@ -4,6 +4,7 @@ import { hashToken, User, PRIVATE_USER_FIELDS, PUBLIC_USER_PROJECTION } from '..
 import { Product } from '../db/products.model.js';
 import { AWAITING_PAYMENT, Order } from '../db/orders.model.js';
 import { cancelOrder } from '../services/cancel.service.js';
+import { sendShopAlert } from '../services/order.service.js';
 import { escapeHtml, frontendUrl, sendMail } from '../utils/email.utils.js';
 import { getPasswordProblem } from '../utils/password.utils.js';
 import { normalizePhoneNumber } from '../utils/phone.utils.js';
@@ -242,6 +243,7 @@ export const getMyOrder = async (req, res) => {
 export const cancelMyOrder = async (req, res) => {
   try {
     const order = await cancelOrder({ _id: req.params.orderId, user: req.user._id }, req.body?.reason);
+    await sendShopAlert(order);
     return res.status(200).json({
       success: true,
       message: order.paymentStatus === 'pending'

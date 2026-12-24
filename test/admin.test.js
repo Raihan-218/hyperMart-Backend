@@ -123,6 +123,39 @@ test('admins hear about new orders, and customers about shipping and delivery', 
     assert.deepEqual(alertsFor(await buy(customer, product)).map(({ to }) => to), ['orders@shop.test']);
 });
 
+test('admins hear when a customer cancels, and whether the refund is done', async (t) => {
+    t.after(() => Object.assign(razorpay, { isDown: false, refundResult: 'processed' }));
+    const product = await createProduct();
+    const cancel = async (order, body) => {
+        const before = mails.length;
+        const path = `/users/orders/${order._id}/cancel`;
+        assert.equal((await api('POST', path, body, customer.token)).status, 200);
+        assert.equal((await api('POST', path, body, customer.token)).status, 409);
+        const sent = mails.slice(before);
+        assert.equal(sent.length, 1, 'one alert, even when cancelled twice');
+        assert.ok(sent[0].to.includes(admin.email) && !sent[0].to.includes(customer.email));
+        assert.equal(sent[0].subject, `Cancelled by customer: order #${String(order._id).slice(-8).toUpperCase()}`);
+        return sent[0].html;
+    };
+
+    assert.match(await cancel(await buy(customer, product), { reason: 'Wrong <size>' }), /Nothing was paid.*Reason: Wrong &lt;size&gt;/s);
+
+    const cases = [
+        [{ refundResult: 'processed' }, /has been refunded/],
+        [{ refundResult: 'failed' }, /refund failed/],
+        [{ isDown: true }, /not finished yet/]
+    ];
+    for (const [razorpayState, note] of cases) {
+        await addToCart(customer, product);
+        const { body } = await checkout(customer, { paymentMethod: 'razorpay' });
+        const payment = razorpay.pay(body.payment.razorpayOrderId);
+        const signature = razorpay.signPayment(body.payment.razorpayOrderId, payment.id);
+        await api('POST', '/payments/verify', { orderId: body.orderDetails._id, paymentId: payment.id, signature }, customer.token);
+        Object.assign(razorpay, razorpayState);
+        assert.match(await cancel(body.orderDetails), note);
+    }
+});
+
 test('orders can still be cancelled after the stock records of a product change', async () => {
     const untracked = await createProduct({ colors: [], sizes: [], inventory: [] });
     await api('POST', '/carts/add', { product_id: untracked._id, qty: 1 }, customer.token);
@@ -145,9 +178,10 @@ test('a paid order cancelled by an admin is refunded', async () => {
     const signature = razorpay.signPayment(body.payment.razorpayOrderId, payment.id);
     await api('POST', '/payments/verify', { orderId: body.orderDetails._id, paymentId: payment.id, signature }, customer.token);
 
+    const refundCount = razorpay.refunds.size;
     const cancelled = await asAdmin('POST', `/orders/${body.orderDetails._id}/cancel`, { reason: 'Damaged.' });
     assert.deepEqual([cancelled.body.order.status, cancelled.body.order.refundStatus], ['Cancelled', 'processed']);
-    assert.equal(razorpay.refunds.size, 1);
+    assert.equal(razorpay.refunds.size, refundCount + 1);
     assert.match(mails.at(-1).html, /Damaged\. Your full payment is being refunded/);
 });
 

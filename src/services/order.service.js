@@ -158,19 +158,31 @@ export const sendOrderEmail = (order, { cancelledByShop = false } = {}) => trySe
     });
 });
 
+const REFUND_NOTES = {
+    processed: 'The payment has been refunded.',
+    pending: 'The refund is not finished yet. Please check it on the order page.',
+    failed: 'The refund failed. Please retry it on the order page.'
+};
+
+// Tells the shop about a new order, or one the customer cancelled.
 // Goes to ORDER_ALERT_EMAIL, or to every admin when that is not set.
-const sendNewOrderAlert = (order) => trySending(order, async () => {
+export const sendShopAlert = (order) => trySending(order, async () => {
     const to = process.env.ORDER_ALERT_EMAIL?.trim()
         || (await User.find({ role: 'admin' }).select('email').lean()).map(({ email }) => email);
     if (to.length === 0) return;
 
     const customer = await User.findById(order.user).select('fullName email').lean();
+    const cancelled = order.status === 'Cancelled';
+    const title = `${cancelled ? 'Cancelled by customer: order' : 'New order'} #${orderNumber(order)}`;
+    const details = cancelled
+        ? `cancelled this order. Please do not send it. The items are back in stock. ${REFUND_NOTES[order.refundStatus] || 'Nothing was paid, so there is no refund.'}${order.cancellationReason ? `<br>Reason: ${escapeHtml(order.cancellationReason)}` : ''}`
+        : `placed an order. ${order.paymentMethod === 'cod' ? 'Cash on delivery.' : 'Paid online.'}`;
     await sendMail({
         to,
-        subject: `New order #${orderNumber(order)}`,
-        html: emailLayout(`New order #${orderNumber(order)}`, order, {
-            intro: `<p>${escapeHtml(customer?.fullName)} (${escapeHtml(customer?.email)}) placed an order. ${order.paymentMethod === 'cod' ? 'Cash on delivery.' : 'Paid online.'}</p>`,
-            footer: `<p>Deliver to: ${addressText(order)}<br>Phone: ${escapeHtml(order.contactPhone)}</p>
+        subject: title,
+        html: emailLayout(title, order, {
+            intro: `<p>${escapeHtml(customer?.fullName)} (${escapeHtml(customer?.email)}) ${details}</p>`,
+            footer: `<p>${cancelled ? 'Address' : 'Deliver to'}: ${addressText(order)}<br>Phone: ${escapeHtml(order.contactPhone)}</p>
         <p><a href="${frontendUrl(`/admin/orders/${order._id}`)}">Open the order</a></p>`
         })
     });
@@ -179,5 +191,5 @@ const sendNewOrderAlert = (order) => trySending(order, async () => {
 // For an order that has just been placed, or cancelled because it sold out during payment.
 export const sendPlacedOrderEmails = (order) => Promise.all([
     sendOrderEmail(order),
-    ...(order.status === 'Cancelled' ? [] : [sendNewOrderAlert(order)])
+    ...(order.status === 'Cancelled' ? [] : [sendShopAlert(order)])
 ]);

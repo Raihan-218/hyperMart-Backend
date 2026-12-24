@@ -197,7 +197,7 @@ EMAIL_PORT=587
 EMAIL_USER=your_smtp_user
 EMAIL_PASSWORD=your_smtp_password
 EMAIL_FROM=HyperMart <shop@example.com>
-# Who is told about new orders. Separate several with commas. Leave empty to tell every admin.
+# Who is told about new orders and cancellations by customers. Separate several with commas. Leave empty to tell every admin.
 ORDER_ALERT_EMAIL=
 EMAIL_VERIFICATION_ENABLED=false
 ```
