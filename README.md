@@ -76,7 +76,7 @@ This backend powers authentication, product management, cart operations, order p
 
 ## Backend
 
-* Node.js
+* Node.js 20.19 or newer
 * Express.js
 
 ## Database
@@ -378,7 +378,7 @@ isAdmin
 
 Images are:
 
-1. Uploaded locally using Multer
+1. Uploaded locally using Multer (up to 4 MB each, because Vercel refuses requests over about 4.5 MB in total)
 2. Sent to Cloudinary
 3. Stored using secure URLs
 4. Deleted automatically from local storage

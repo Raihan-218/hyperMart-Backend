@@ -39,6 +39,21 @@ test('new products need stock for a color and size', async () => {
     assert.equal(fs.existsSync(uploads.files.at(-1)), false, 'the temporary image is removed');
 });
 
+test('images over 4 MB are refused and leave no files behind', async () => {
+    const temporaryFiles = () => fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('hypermart-')).length;
+    const before = temporaryFiles();
+    const send = async (bytes) => {
+        const form = productForm({ colors: [{ name: 'Red' }], sizes: ['S'], inventory: [{ color: 'Red', size: 'S', stock: 5 }] });
+        form.append('images', new Blob([new Uint8Array(bytes)], { type: 'image/png' }), 'large.png');
+        return api('POST', '/products/addproducts', form, admin.token);
+    };
+    const limit = 4 * 1024 * 1024;
+    const refused = await send(limit + 1);
+    assert.deepEqual([refused.status, refused.body.message], [413, 'Each image must be 4 MB or smaller.']);
+    assert.equal((await send(limit - 1)).status, 201);
+    assert.equal(temporaryFiles(), before);
+});
+
 test('search treats special characters as plain text', async () => {
     await createProduct({ name: 'Polo (blue)' });
     const search = async (text) => (await api('GET', `/products?search=${encodeURIComponent(text)}`)).body.products?.length;

@@ -60,7 +60,7 @@ export const updateUserRole = async (req, res) => {
         // This also means the shop always keeps at least one admin.
         if (String(req.user._id) === userId) return res.status(409).json({ message: 'You cannot change your own role.' });
 
-        const user = await User.findByIdAndUpdate(userId, { $set: { role } }, { new: true })
+        const user = await User.findByIdAndUpdate(userId, { $set: { role } }, { returnDocument: 'after' })
             .select('fullName email phoneNumber role createdAt')
             .lean();
         if (!user) return res.status(404).json({ message: 'User not found.' });
@@ -259,7 +259,7 @@ export const updateOrderStatus = async (req, res) => {
         const updatedOrder = await Order.findOneAndUpdate(
             { _id: orderId, status: order.status },
             update,
-            { new: true, runValidators: true }
+            { returnDocument: 'after', runValidators: true }
         )
             .populate('user', 'fullName email phoneNumber')
             .populate('items.product', 'name images category type')

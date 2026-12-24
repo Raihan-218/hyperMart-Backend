@@ -9,7 +9,7 @@ const countRequest = async (name, key, windowMs) => {
     const increment = () => RateLimit.findOneAndUpdate(
         { _id },
         { $inc: { count: 1 }, $setOnInsert: { expiresAt: new Date(resetsAt) } },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
     ).lean();
 
     let record;

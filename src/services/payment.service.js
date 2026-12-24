@@ -65,7 +65,7 @@ export const recordRefund = (filter, refund) => {
     return Order.findOneAndUpdate(
         { ...filter, status: 'Cancelled', refundStatus: { $ne: 'processed' } },
         { $set: { refundId: refund.id, refundStatus, ...(refundStatus === 'processed' ? { paymentStatus: 'refunded' } : {}) } },
-        { new: true }
+        { returnDocument: 'after' }
     );
 };
 
@@ -123,7 +123,7 @@ export const settlePayment = async (order, paymentId) => {
             const confirmed = await Order.findOneAndUpdate(
                 filter,
                 { $set: { ...paid, status: 'Pending' }, $push: { trackingHistory: { status: 'Order Placed', timestamp: new Date() } } },
-                { new: true, session }
+                { returnDocument: 'after', session }
             );
             if (!confirmed) return null;
             await takeStock(confirmed.items, session);
@@ -139,7 +139,7 @@ export const settlePayment = async (order, paymentId) => {
                 $set: { ...paid, status: 'Cancelled', cancelledAt, cancellationReason: error.message, refundStatus: 'pending' },
                 $push: { trackingHistory: { status: 'Cancelled', timestamp: cancelledAt } }
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
         if (settled) settled = await tryRefundOrder(settled);
     }

@@ -55,7 +55,7 @@ export const cancelOrder = async (filter, reasonInput) => {
                     },
                     $push: { trackingHistory: { status: 'Cancelled', timestamp: cancelledAt } }
                 },
-                { new: true, session, runValidators: true }
+                { returnDocument: 'after', session, runValidators: true }
             );
             if (!updated) throw createHttpError(409, 'This order can no longer be cancelled.');
             await returnStock(order, session);

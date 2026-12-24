@@ -30,7 +30,7 @@ export const deleteReview = async (req, res) => {
             {
                 $pull: { comments: { _id: commentId } }
             },
-            { new: true }
+            { returnDocument: 'after' }
         );
 
         if (!review)

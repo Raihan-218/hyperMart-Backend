@@ -189,7 +189,7 @@ export const userLogOut = async (req, res) => {
       refreshToken: undefined
     }
   }, {
-    new: true
+    returnDocument: 'after'
   });
 
   return res.status(200)
@@ -289,7 +289,7 @@ export const updateProfile = async (req, res) => {
     }
 
     const updatedUser = await User.findByIdAndUpdate(req.user._id, { $set: updates }, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true
     }).select(PUBLIC_USER_PROJECTION);
 
@@ -461,7 +461,7 @@ export const updateAddress = async (req, res) => {
     const updatedAddress = await User.findByIdAndUpdate(req.user._id, {
       $set: { address: newAddress }
     }, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true
     }).select(PUBLIC_USER_PROJECTION);
 
@@ -481,7 +481,7 @@ export const deleteAddress = async (req, res) => {
     const user = await User.findByIdAndUpdate(req.user._id, {
       $unset: { address: 1 }
     }, {
-      new: true
+      returnDocument: 'after'
     }).select(PUBLIC_USER_PROJECTION);
 
     if (!user) {

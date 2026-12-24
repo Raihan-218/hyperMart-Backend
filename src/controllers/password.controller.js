@@ -54,7 +54,7 @@ export const resetPassword = async (req, res) => {
             ? await User.findOneAndUpdate(
                 { passwordResetToken: hashToken(token), passwordResetExpires: { $gt: new Date() } },
                 { $unset: { passwordResetToken: 1, passwordResetExpires: 1 } },
-                { new: true }
+                { returnDocument: 'after' }
             )
             : null;
         if (!user) {
