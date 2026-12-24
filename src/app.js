@@ -25,6 +25,8 @@ app.use(cors({
     credentials: true
 }));
 
+// Razorpay signs the exact bytes it sends, so its webhook must not be parsed as JSON first.
+app.use('/api/v1/payments/webhook', express.raw({ type: 'application/json', limit: '100kb' }));
 app.use(express.json({ limit: "16kb" }));
 app.use(express.urlencoded({ extended: true, limit: "16kb" }));
 app.use(express.static("public"));
@@ -35,6 +37,7 @@ import adminRouter from './routes/admin.routes.js';
 import productRouter from './routes/products.route.js'
 import cartRouter from './routes/carts.routes.js';
 import reviewRouter from './routes/review.routes.js'
+import paymentRouter from './routes/payment.routes.js';
 app.get("/", (req, res) => {
   res.send("Backend is live 🚀");
 });
@@ -45,6 +48,7 @@ app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/products",productRouter);
 app.use("/api/v1/carts" , cartRouter)
 app.use("/api/v1/reviews" , reviewRouter)
+app.use("/api/v1/payments", paymentRouter);
 
 
 export { app };

@@ -184,6 +184,10 @@ RefreshTokenExpiry=7d
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
 CLOUDINARY_API_SECRET=your_api_secret
+
+RAZORPAY_KEY_ID=your_razorpay_key_id
+RAZORPAY_KEY_SECRET=your_razorpay_key_secret
+RAZORPAY_WEBHOOK_SECRET=a_long_random_text_you_choose
 ```
 
 ---
@@ -230,6 +234,7 @@ http://localhost:5000
 | DELETE | `/users/wishlist/:productId` | Remove a product from the wishlist |
 | GET    | `/users/me`       | Current user profile |
 | GET    | `/users/orders`   | Authenticated user's order history |
+| GET    | `/users/orders/:orderId` | One of the authenticated user's orders |
 | PUT    | `/users/profile`  | Update profile       |
 | DELETE | `/users/account`  | Delete account       |
 
@@ -259,7 +264,23 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 | GET    | `/carts`                    | Fetch cart       |
 | POST   | `/carts/add`                | Add to cart      |
 | DELETE | `/carts/remove/:product_id` | Remove cart item |
-| POST   | `/carts/checkout`           | Checkout         |
+| POST   | `/carts/checkout`           | Place a cash on delivery order or start an online payment |
+
+---
+
+# 💳 Payment Routes
+
+| Method | Endpoint                   | Description |
+| ------ | -------------------------- | ----------- |
+| POST   | `/payments/verify`         | Confirm a payment using Razorpay's signature |
+| POST   | `/payments/:orderId/sync`  | Ask Razorpay whether an order was paid |
+| POST   | `/payments/webhook`        | Receive events from Razorpay |
+
+`POST /carts/checkout` takes `{ shippingAddress, phone, paymentMethod, expectedTotal }`, where `paymentMethod` is `cod` or `razorpay`. An online order stays `Awaiting Payment`, without taking stock or emptying the cart, until the payment is confirmed. If an item sells out first, the order is cancelled and refunded.
+
+**Razorpay setup:** set the three `RAZORPAY_` variables. In the Razorpay dashboard, add a webhook to `https://<backend>/api/v1/payments/webhook` with the same secret and the events `payment.authorized`, `payment.captured`, `refund.processed` and `refund.failed`.
+
+**Tax:** product prices include GST. The rate is 5% while an item's price before tax is at most ₹2,500, and 18% above that (`src/utils/pricing.utils.js`).
 
 ---
 
@@ -281,7 +302,8 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 | ------ | -------------------- | ------------------- |
 | GET    | `/admin/users`       | Get all users       |
 | GET    | `/admin/orders`      | Get all orders      |
-| PUT    | `/admin/orderstatus` | Update order status |
+| PUT    | `/admin/orders/:orderId/status` | Update order status |
+| POST   | `/admin/orders/:orderId/refund` | Retry or check a refund |
 
 ---
 

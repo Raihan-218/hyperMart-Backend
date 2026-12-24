@@ -1,9 +1,11 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
-import nodemailer from 'nodemailer';
 import { User, PRIVATE_USER_FIELDS, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
 import { Product } from '../db/products.model.js';
-import { Order } from '../db/orders.model.js';
+import { AWAITING_PAYMENT, Order } from '../db/orders.model.js';
+import { tryRefundOrder } from '../services/payment.service.js';
+import { escapeHtml, frontendUrl, sendMail } from '../utils/email.utils.js';
+import { normalizePhoneNumber } from '../utils/phone.utils.js';
 
 const authCookieOptions = {
   httpOnly: true,
@@ -31,39 +33,17 @@ const generateRefreshTokenandAccessToken = async (userId) => {
   }
 };
 
-const buildVerificationLink = (token) => {
-  const baseUrl = (process.env.FRONTEND_URL || 'http://localhost:5173').replace(/\/$/, '');
-  return `${baseUrl}/verify-email?token=${encodeURIComponent(token)}`;
-};
+const buildVerificationLink = (token) => frontendUrl(`/verify-email?token=${encodeURIComponent(token)}`);
 
 const sendVerificationEmail = async (user, token) => {
-  const host = process.env.EMAIL_HOST;
-  const emailUser = process.env.EMAIL_USER;
-  const emailPassword = process.env.EMAIL_PASSWORD;
-
-  if (!host || !emailUser || !emailPassword) {
-    throw new Error('SMTP configuration is incomplete');
-  }
-
-  const transporter = nodemailer.createTransport({
-    host,
-    port: Number(process.env.EMAIL_PORT || 587),
-    secure: Number(process.env.EMAIL_PORT || 587) === 465,
-    auth: {
-      user: emailUser,
-      pass: emailPassword
-    }
-  });
-
   const verificationLink = buildVerificationLink(token);
 
-  await transporter.sendMail({
-    from: process.env.EMAIL_FROM || emailUser,
+  await sendMail({
     to: user.email,
     subject: 'Verify your HyperMart account',
     html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1f2937;">
-        <h2>Hello ${user.fullName || 'there'},</h2>
+        <h2>Hello ${escapeHtml(user.fullName || 'there')},</h2>
         <p>Thanks for creating your HyperMart account.</p>
         <p>Please verify your email address by clicking the button below:</p>
         <p>
@@ -78,12 +58,6 @@ const sendVerificationEmail = async (user, token) => {
     `
   });
 };
-
-// Accepts common ways of writing a number, e.g. "+91 98765 43210", "0091-98765-43210" or "098765 43210".
-const normalizePhoneNumber = (value) => String(value)
-  .replace(/[\s().-]/g, '')
-  .replace(/^00/, '+')
-  .replace(/^0(?=\d{10}$)/, '');
 
 const normalizeAddressPayload = (user, addressInput) => {
   const storedAddress = user?.address || {};
@@ -260,7 +234,7 @@ export const userProfile = async (req, res) => {
 
 export const getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ user: req.user._id })
+    const orders = await Order.find({ user: req.user._id, status: { $ne: AWAITING_PAYMENT } })
       .sort({ createdAt: -1 })
       .lean();
 
@@ -268,6 +242,21 @@ export const getMyOrders = async (req, res) => {
   } catch (error) {
     console.error('Fetching customer orders failed:', error);
     return res.status(500).json({ message: 'Unable to fetch order history.' });
+  }
+};
+
+export const getMyOrder = async (req, res) => {
+  try {
+    const { orderId } = req.params;
+    const order = mongoose.Types.ObjectId.isValid(orderId)
+      ? await Order.findOne({ _id: orderId, user: req.user._id }).lean()
+      : null;
+    if (!order) return res.status(404).json({ message: 'Order not found.' });
+
+    return res.status(200).json({ order });
+  } catch (error) {
+    console.error('Fetching customer order failed:', error);
+    return res.status(500).json({ message: 'Unable to fetch this order.' });
   }
 };
 
@@ -366,10 +355,13 @@ export const cancelMyOrder = async (req, res) => {
     if (result?.status) {
       return res.status(result.status).json({ message: result.message });
     }
+    const order = await tryRefundOrder(result.order);
     return res.status(200).json({
       success: true,
-      message: 'Order cancelled successfully',
-      order: result.order
+      message: order.paymentStatus === 'pending'
+        ? 'Order cancelled successfully'
+        : 'Order cancelled successfully. Your payment is being refunded.',
+      order
     });
   } catch (error) {
     console.error('Customer order cancellation failed:', error);

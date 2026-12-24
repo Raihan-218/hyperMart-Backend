@@ -5,6 +5,7 @@ import {
   userLogOut,
   userProfile,
   getMyOrders,
+  getMyOrder,
   cancelMyOrder,
   updateProfile,
   deleteUser,
@@ -30,6 +31,7 @@ router.post('/logout', verifyJWT, userLogOut);
 router.get('/profile', verifyJWT, userProfile);
 router.get('/me', verifyJWT, userProfile);
 router.get('/orders', verifyJWT, getMyOrders);
+router.get('/orders/:orderId', verifyJWT, getMyOrder);
 router.post('/orders/:orderId/cancel', verifyJWT, cancelMyOrder);
 router.put('/profile', verifyJWT, updateProfile);
 router.delete('/account', verifyJWT, deleteUser);

@@ -1,33 +1,9 @@
 
-import mongoose from 'mongoose';
 import { Cart } from '../db/carts.model.js';
 import { Product } from '../db/products.model.js';
-import { Order } from '../db/orders.model.js';
-import { User } from '../db/users.models.js';
-
-const TAX_RATE = 0.18;
-
-const roundMoney = (amount) => Math.round((Number(amount) + Number.EPSILON) * 100) / 100;
-
-const calculateOrderTotals = (cartItems) => {
-    const subtotalInCents = cartItems.reduce((sum, item) => {
-        const unitPrice = Number(item.product?.price ?? item.price ?? 0);
-        return sum + Math.round((unitPrice + Number.EPSILON) * 100) * Number(item.qty);
-    }, 0);
-    const taxInCents = Math.round(subtotalInCents * TAX_RATE);
-    const shippingInCents = 0;
-    const discountInCents = 0;
-
-    return {
-        subtotal: subtotalInCents / 100,
-        taxAmount: taxInCents / 100,
-        shippingAmount: shippingInCents / 100,
-        discountAmount: discountInCents / 100,
-        totalAmount: (subtotalInCents + taxInCents + shippingInCents - discountInCents) / 100
-    };
-};
-
-const createHttpError = (status, message) => Object.assign(new Error(message), { status });
+import { findUnseenPayment, placeCodOrder, startOnlineOrder } from '../services/payment.service.js';
+import { priceLines } from '../utils/pricing.utils.js';
+import { isRazorpayConfigured } from '../utils/razorpay.utils.js';
 
 export const addCart = async (req, res) => {
     try {
@@ -95,10 +71,14 @@ export const getCart = async (req, res) => {
 
         const cartItems = await Cart.find({ user: user_id }).populate("product").lean();
 
-        if (cartItems.length === 0)
-            return res.status(200).json({ message: "cart is empty", cartItems, totals: calculateOrderTotals(cartItems) })
+        const { totals } = priceLines(cartItems.map((item) => ({ price: item.product?.price ?? item.price, quantity: item.qty })));
 
-        return res.status(200).json({ message: "cart Fetched successfully", cartItems, totals: calculateOrderTotals(cartItems) })
+        return res.status(200).json({
+            message: cartItems.length === 0 ? "cart is empty" : "cart Fetched successfully",
+            cartItems,
+            totals,
+            paymentMethods: isRazorpayConfigured() ? ['razorpay', 'cod'] : ['cod']
+        })
 
     } catch (error) {
         console.log("ERROR :", error);
@@ -182,123 +162,28 @@ export const deleteCartItem = async (req, res) => {
 }
 
 export const cartCheckout = async (req, res) => {
-    let session;
     try {
-        session = await mongoose.startSession();
         const userId = req.user._id;
-        const { shippingAddress } = req.body || {};
+        const { paymentMethod = 'cod', ...details } = req.body || {};
+        if (!['cod', 'razorpay'].includes(paymentMethod)) {
+            return res.status(400).json({ message: "Choose a valid payment method." });
+        }
 
-        if (!userId)
-            return res.status(401).json({ message: "User login required" });
+        const alreadyPaid = await findUnseenPayment(userId);
+        if (alreadyPaid) {
+            return res.status(200).json({ message: "Your earlier payment went through.", orderDetails: alreadyPaid, alreadyPaid: true });
+        }
 
-        let orderDetails;
-        let emptyCart = false;
-        await session.withTransaction(async () => {
-            const cartItems = await Cart.find({ user: userId }).populate('product').session(session);
-            if (cartItems.length === 0) {
-                emptyCart = true;
-                return;
-            }
+        if (paymentMethod === 'razorpay') {
+            const { order, payment } = await startOnlineOrder(userId, details);
+            return res.status(201).json({ message: "Complete the payment to place your order.", orderDetails: order, payment });
+        }
 
-            const userData = await User.findById(userId).session(session);
-            const address = shippingAddress && typeof shippingAddress === 'object' ? shippingAddress : {};
-            const resolvedShippingAddress = {
-                street: String(address.street || userData?.address?.street || '').trim(),
-                city: String(address.city || userData?.address?.city || '').trim(),
-                state: String(address.state || userData?.address?.state || '').trim(),
-                postalCode: String(address.postalCode || userData?.address?.postalCode || '').trim(),
-                country: String(address.country || userData?.address?.country || 'India').trim()
-            };
-
-            if (!resolvedShippingAddress.street || !resolvedShippingAddress.city || !resolvedShippingAddress.state || !resolvedShippingAddress.postalCode) {
-                throw createHttpError(400, 'Please provide a complete shipping address before checkout.');
-            }
-
-            const orderItems = [];
-            const inventoryItems = [];
-            for (const item of cartItems) {
-                if (!item.product) {
-                    throw createHttpError(404, 'Product not found');
-                }
-
-                const product = item.product;
-                const inventory = Array.isArray(product.inventory) ? product.inventory : [];
-                const quantity = Number(item.qty);
-                const unitPrice = roundMoney(Number(product.price ?? item.price ?? 0));
-
-                if (inventory.length > 0) {
-                    if (!item.color || !item.size) {
-                        throw createHttpError(400, 'Color and size are required for this product');
-                    }
-
-                    const variant = inventory.find((variantItem) => variantItem.color === item.color && variantItem.size === item.size);
-                    if (!variant) {
-                        throw createHttpError(400, `This color and size combination is unavailable for ${product.name}`);
-                    }
-                    if (quantity > Number(variant.stock)) {
-                        throw createHttpError(409, `Requested quantity exceeds available stock for ${product.name}`);
-                    }
-                    inventoryItems.push({ productId: product._id, color: item.color, size: item.size, quantity, name: product.name });
-                }
-
-                orderItems.push({
-                    product: product._id,
-                    name: product.name,
-                    price: unitPrice,
-                    quantity,
-                    ...(item.color ? { color: item.color } : {}),
-                    ...(item.size ? { size: item.size } : {})
-                });
-            }
-
-            const totals = calculateOrderTotals(cartItems);
-            for (const item of inventoryItems) {
-                const result = await Product.updateOne(
-                    {
-                        _id: item.productId,
-                        inventory: {
-                            $elemMatch: {
-                                color: item.color,
-                                size: item.size,
-                                stock: { $gte: item.quantity }
-                            }
-                        }
-                    },
-                    { $inc: { 'inventory.$.stock': -item.quantity } },
-                    { session }
-                );
-                if (result.modifiedCount !== 1) {
-                    throw createHttpError(409, `Requested quantity exceeds available stock for ${item.name}`);
-                }
-            }
-
-            [orderDetails] = await Order.create([{
-                user: userId,
-                items: orderItems,
-                ...totals,
-                shippingAddress: resolvedShippingAddress,
-                paymentId: 'pending',
-                deliveryPerson: null,
-                trackingHistory: [
-                    { status: 'Order Placed', timestamp: new Date() }
-                ]
-            }], { session });
-
-            await Cart.deleteMany({ user: userId }, { session });
-        });
-
-        if (emptyCart) return res.status(200).json({ message: "Cart is empty", cartItems: [] });
-        return res.status(200).json({
-            success: true,
-            message: "Order created successfully",
-            orderDetails
-        });
-
+        const orderDetails = await placeCodOrder(userId, details);
+        return res.status(200).json({ success: true, message: "Order created successfully", orderDetails });
     } catch (error) {
-        console.log("ERROR:", error);
         if (error.status) return res.status(error.status).json({ message: error.message });
+        console.error("Checkout failed:", error);
         return res.status(500).json({ message: "Internal Server Error" });
-    } finally {
-        if (session) await session.endSession();
     }
 };

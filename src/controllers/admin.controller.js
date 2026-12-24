@@ -1,5 +1,6 @@
 import { User, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
-import { Order } from '../db/orders.model.js';
+import { AWAITING_PAYMENT, Order } from '../db/orders.model.js';
+import { refundOrder } from '../services/payment.service.js';
 import mongoose from 'mongoose';
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered'];
@@ -36,7 +37,7 @@ export const getDeliveryPeople = async (req, res) => {
 
 export const getAllOrders = async (req, res) => {
     try {
-        const orders = await Order.find().populate('user', 'fullName email');
+        const orders = await Order.find({ status: { $ne: AWAITING_PAYMENT } }).sort({ createdAt: -1 }).populate('user', 'fullName email');
         return res.status(200).json(orders);
 
     } catch (error) {
@@ -65,6 +66,24 @@ export const getOrderDetails = async (req, res) => {
     } catch (error) {
         console.error('Fetching admin order details failed:', error);
         return res.status(500).json({ message: 'Unable to fetch order details.' });
+    }
+};
+
+export const retryRefund = async (req, res) => {
+    try {
+        const { orderId } = req.params;
+        const order = mongoose.Types.ObjectId.isValid(orderId) ? await Order.findById(orderId) : null;
+        if (!order) return res.status(404).json({ message: 'Order not found.' });
+        if (order.status !== 'Cancelled' || !['pending', 'failed'].includes(order.refundStatus)) {
+            return res.status(409).json({ message: 'This order has no refund to process.' });
+        }
+
+        const { refundStatus } = await refundOrder(order);
+        return res.status(200).json({ refundStatus });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
+        console.error('Refunding order failed:', error);
+        return res.status(500).json({ message: 'Unable to refund this order.' });
     }
 };
 
@@ -130,6 +149,9 @@ export const updateOrderStatus = async (req, res) => {
         if (statusChanged) {
             const timestamp = new Date();
             update.$set.status = status;
+            if (status === 'Delivered' && order.paymentMethod === 'cod') {
+                Object.assign(update.$set, { paymentStatus: 'paid', paidAt: timestamp });
+            }
             update.$push = { trackingHistory: { status, timestamp } };
         }
 
