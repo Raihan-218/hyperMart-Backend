@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/main.js",
+    "pretest": "node test/helpers/download.js",
     "test": "node --test --test-concurrency=3 \"test/*.test.js\"",
     "format": "prettier --write",
     "dev": "nodemon --exec \"npm start\""
