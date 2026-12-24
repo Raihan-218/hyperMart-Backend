@@ -39,10 +39,12 @@ const variantFilter = ({ color, size, inStock }) => {
         ...(inStock && { stock: { $gt: 0 } })
     };
     if (Object.keys(variant).length === 0) return [];
+    const inventory = { $elemMatch: variant };
+    if (inStock) return [{ inventory }];
     return [{
         $or: [
-            { inventory: { $elemMatch: variant } },
-            // Older products without stock records are sold without a limit.
+            { inventory },
+            // Products without stock records are out of stock, but can still be found.
             {
                 'inventory.0': { $exists: false },
                 ...(color && { 'colors.name': exactly(color) }),

@@ -157,17 +157,17 @@ test('admins hear when a customer cancels, and whether the refund is done', asyn
 });
 
 test('orders can still be cancelled after the stock records of a product change', async () => {
-    const untracked = await createProduct({ colors: [], sizes: [], inventory: [] });
-    await api('POST', '/carts/add', { product_id: untracked._id, qty: 1 }, customer.token);
-    const early = (await checkout(customer)).body.orderDetails;
-    await Product.updateOne({ _id: untracked._id }, { inventory: [{ color: 'Red', size: 'S', stock: 5 }] });
+    const untracked = await createProduct();
+    const early = await buy(customer, untracked);
+    // Orders from before stock records have no color or size, and took no stock.
+    await Order.updateOne({ _id: early._id }, { $unset: { 'items.0.color': 1, 'items.0.size': 1 } });
 
     const renamed = await createProduct();
     const old = await buy(customer, renamed, 2);
     await Product.updateOne({ _id: renamed._id }, { inventory: [{ color: 'Red', size: 'Small', stock: 3 }] });
 
     for (const order of [early, old]) assert.equal((await asAdmin('POST', `/orders/${order._id}/cancel`, { reason: 'Test' })).status, 200);
-    assert.deepEqual([await stockOf(untracked, 'S'), await stockOf(renamed, 'Small')], [5, 3]);
+    assert.deepEqual([await stockOf(untracked, 'S'), await stockOf(renamed, 'Small')], [4, 3]);
 });
 
 test('a paid order cancelled by an admin is refunded', async () => {

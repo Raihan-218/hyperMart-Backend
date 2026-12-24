@@ -295,7 +295,7 @@ Visitor IP addresses are read from the proxy only on Vercel. On another host, se
 
 `GET /sitemap.xml` (without `/api/v1`) lists every product page for search engines. It uses `FRONTEND_URL`.
 
-Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), and `inventory` (`[{ color, size, stock }]`). Inventory is the source of stock availability for each color-size variant. Product detail clients should use `GET /products/:id` for these options and submit the selected `color` and `size` with cart additions.
+Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), and `inventory` (`[{ color, size, stock }]`). Inventory is the source of stock availability for each color-size variant, and a product without it counts as out of stock. Product detail clients should use `GET /products/:id` for these options and submit the selected `color` and `size` with cart additions.
 
 `PATCH /products/:id/stock` takes `{ "changes": [{ "color", "size", "from", "to" }] }`. It returns `409` with the latest product if any `from` value is out of date, so an admin edit cannot overwrite a new order. When `PUT /products/updateProduct/:id` includes `inventory`, send the original list as `expectedInventory` to get the same protection. Every product needs at least one color and one size.
 

@@ -4,6 +4,7 @@ import { User } from '../db/users.models.js';
 import { priceLines } from '../utils/pricing.utils.js';
 import { createHttpError } from '../utils/http.utils.js';
 import { isCallablePhoneNumber, normalizePhoneNumber } from '../utils/phone.utils.js';
+import { stockProblem } from '../utils/stock.utils.js';
 import { escapeHtml, frontendUrl, isEmailConfigured, sendMail } from '../utils/email.utils.js';
 
 const ADDRESS_FIELDS = ['street', 'city', 'state', 'postalCode', 'country'];
@@ -32,19 +33,9 @@ export const buildOrderFromCart = async (userId, { shippingAddress, phone, expec
         const { product, color, size, qty } = cartItem;
         if (!product) throw createHttpError(404, 'An item in your cart is no longer available. Remove it to continue.');
 
-        if (product.inventory?.length) {
-            const variant = product.inventory.find((item) => item.color === color && item.size === size);
-            if (!variant) throw createHttpError(400, `This color and size combination is unavailable for ${product.name}`);
-            if (qty > variant.stock) throw createHttpError(409, `Requested quantity exceeds available stock for ${product.name}`);
-        }
-        return {
-            product: product._id,
-            name: product.name,
-            price: product.price,
-            quantity: qty,
-            ...(color ? { color } : {}),
-            ...(size ? { size } : {})
-        };
+        const problem = stockProblem(product, cartItem, qty);
+        if (problem) throw createHttpError(409, `${product.name}: ${problem}`);
+        return { product: product._id, name: product.name, price: product.price, quantity: qty, color, size };
     });
 
     const { totals, lineTaxes } = priceLines(items);
@@ -72,11 +63,7 @@ export const takeStock = async (items, session) => {
             { $inc: { 'inventory.$.stock': -item.quantity } },
             { session }
         );
-        if (result.modifiedCount === 1) continue;
-
-        // Older products without stock records are sold without a limit.
-        const product = await Product.findById(item.product).select('inventory').session(session).lean();
-        if (!product || product.inventory?.length) {
+        if (result.modifiedCount !== 1) {
             throw Object.assign(createHttpError(409, `${item.name} sold out before the order was completed.`), { soldOut: true });
         }
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { addToCart, ADDRESS, api, Cart, checkout, createProduct, createUser, mails, Order, stockOf, User } from './helpers/shop.js';
+import { addToCart, ADDRESS, api, Cart, checkout, createProduct, createUser, mails, Order, Product, stockOf, User } from './helpers/shop.js';
 import { priceLines } from '../src/utils/pricing.utils.js';
 
 let customer;
@@ -112,9 +112,26 @@ test('orders are private, and a delivered cash order counts as paid', async () =
     assert.equal(response.body.order.paymentStatus, 'paid');
 });
 
-test('older products without stock records can still be bought', async () => {
-    const old = await createProduct({ colors: [], sizes: [], inventory: [] });
-    await api('POST', '/carts/add', { product_id: old._id, qty: 3 }, customer.token);
+test('a product without sizes and stock cannot be ordered, even when it is already in a cart', async () => {
+    const old = await createProduct({ name: 'Old Tee', colors: [{ name: 'Red' }], sizes: ['S'], inventory: [] });
+    const refused = await addToCart(customer, old);
+    assert.deepEqual([refused.status, refused.body.message], [409, 'This product is out of stock.']);
+
+    // Added before this rule, when such products could be bought without a size.
+    const line = await Cart.create({ user: customer.id, product: old._id, qty: 1, price: old.price });
+    for (const paymentMethod of ['cod', 'razorpay']) {
+        const { status, body } = await checkout(customer, { paymentMethod });
+        assert.deepEqual([status, body.message], [409, 'Old Tee: This product is out of stock.']);
+    }
+    assert.equal((await api('PATCH', `/carts/update/${line._id}`, { qty: 2 }, customer.token)).status, 409);
+
+    await Product.updateOne({ _id: old._id }, { inventory: [{ color: 'Red', size: 'S', stock: 3 }] });
+    assert.match((await checkout(customer)).body.message, /^Old Tee: Choose a color and size/);
+    assert.equal(await Order.countDocuments({ user: customer.id }), 0);
+
+    await Cart.deleteOne({ _id: line._id });
+    await addToCart(customer, old, 2);
+    assert.match((await addToCart(customer, old, 2)).body.message, /^Only 3 left/, 'counts what is already in the cart');
     assert.equal((await checkout(customer)).status, 200);
-    assert.equal(await Cart.countDocuments({ user: customer.id }), 0);
+    assert.equal(await stockOf(old), 1);
 });

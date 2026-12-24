@@ -45,7 +45,7 @@ test('filters combine on the same color and size', async () => {
         [{ color: 'RED' }, [POLO, GOWN]],
         [{ color: 'Red', size: 'S' }, [POLO]],
         [{ color: 'Red', size: 'S', inStock: 'true' }, []],
-        [{ inStock: 'true' }, [POLO, FROCK, GOWN]],
+        [{ inStock: 'true' }, [POLO, GOWN]],
         [{ type: 'party' }, [FROCK]],
         [{ minPrice: '500', maxPrice: '700' }, [POLO, JACKET]],
         [{ minPrice: 'abc' }, [POLO, FROCK, JACKET, GOWN]]

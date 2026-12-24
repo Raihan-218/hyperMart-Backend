@@ -4,6 +4,7 @@ import { Product } from '../db/products.model.js';
 import { findUnseenPayment, placeCodOrder, startOnlineOrder } from '../services/payment.service.js';
 import { priceLines } from '../utils/pricing.utils.js';
 import { isRazorpayConfigured } from '../utils/razorpay.utils.js';
+import { stockProblem } from '../utils/stock.utils.js';
 
 export const addCart = async (req, res) => {
     try {
@@ -19,25 +20,11 @@ export const addCart = async (req, res) => {
         }
 
         const price = product.price;
-        const inventory = Array.isArray(product.inventory) ? product.inventory : [];
-        let variant;
-
-        if (inventory.length) {
-            if (!color || !size)
-                return res.status(400).json({ message: "Color and size are required for this product" });
-
-            variant = inventory.find((item) => item.color === color && item.size === size);
-            if (!variant)
-                return res.status(400).json({ message: "This color and size combination is unavailable" });
-            if (Number(qty) > variant.stock)
-                return res.status(409).json({ message: "Requested quantity exceeds available stock for this variant" });
-        }
-
         const cartVariant = { color: color || null, size: size || null };
         const productExistInCart = await Cart.findOne({ product: product_id, user: user_id, ...cartVariant });
 
-        if (variant && productExistInCart && productExistInCart.qty + Number(qty) > variant.stock)
-            return res.status(409).json({ message: "Requested quantity exceeds available stock for this variant" });
+        const problem = stockProblem(product, cartVariant, Number(qty) + (productExistInCart?.qty || 0));
+        if (problem) return res.status(409).json({ message: problem });
 
         if (productExistInCart) {
             productExistInCart.qty += Number(qty);
@@ -107,22 +94,8 @@ export const updateCartItemQuantity = async (req, res) => {
             return res.status(404).json({ message: "Product not found" });
         }
 
-        const inventory = Array.isArray(product.inventory) ? product.inventory : [];
-
-        if (inventory.length > 0) {
-            if (!cartItem.color || !cartItem.size) {
-                return res.status(400).json({ message: "Color and size are required for this product" });
-            }
-
-            const variant = inventory.find((item) => item.color === cartItem.color && item.size === cartItem.size);
-            if (!variant) {
-                return res.status(400).json({ message: "This color and size combination is unavailable" });
-            }
-
-            if (Number(qty) > Number(variant.stock)) {
-                return res.status(409).json({ message: "Requested quantity exceeds available stock for this variant" });
-            }
-        }
+        const problem = stockProblem(product, cartItem, Number(qty));
+        if (problem) return res.status(409).json({ message: problem });
 
         cartItem.qty = Number(qty);
         cartItem.price = product.price;
