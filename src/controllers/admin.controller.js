@@ -270,6 +270,7 @@ export const updateOrderStatus = async (req, res) => {
             return res.status(409).json({ message: 'Order changed while you were updating it. Refresh and try again.' });
         }
 
+        if (statusChanged && ['Shipped', 'Delivered'].includes(status)) await sendOrderEmail(updatedOrder);
         return res.status(200).json({ success: true, message: "Order updated successfully", order: updatedOrder });
     } catch (error) {
         console.error('Updating admin order failed:', error);

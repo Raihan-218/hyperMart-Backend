@@ -197,6 +197,8 @@ EMAIL_PORT=587
 EMAIL_USER=your_smtp_user
 EMAIL_PASSWORD=your_smtp_password
 EMAIL_FROM=HyperMart <shop@example.com>
+# Who is told about new orders. Separate several with commas. Leave empty to tell every admin.
+ORDER_ALERT_EMAIL=
 EMAIL_VERIFICATION_ENABLED=false
 ```
 
@@ -346,7 +348,7 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 | PATCH  | `/admin/users/:userId/role` | Set `role` to `user`, `employee` or `admin`. Your own role cannot be changed |
 | GET    | `/admin/orders`      | List orders. Filters: `search`, `status`, `refund=due`, `page`, `limit` |
 | POST   | `/admin/orders/:orderId/cancel` | Cancel an order that has not shipped, with a `reason` the customer sees |
-| PUT    | `/admin/orders/:orderId/status` | Update order status |
+| PUT    | `/admin/orders/:orderId/status` | Update order status. The customer gets an email when it becomes `Shipped` or `Delivered` |
 | POST   | `/admin/orders/:orderId/refund` | Retry or check a refund |
 
 ---

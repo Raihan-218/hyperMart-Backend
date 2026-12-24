@@ -97,6 +97,32 @@ test('an admin can cancel an order, and the customer is told why', async () => {
     assert.equal(await stockOf(product), 5);
 });
 
+test('admins hear about new orders, and customers about shipping and delivery', async (t) => {
+    t.after(() => { delete process.env.ORDER_ALERT_EMAIL; });
+    const product = await createProduct();
+    const alertsFor = (order) => mails.filter(({ subject }) => subject === `New order #${String(order._id).slice(-8).toUpperCase()}`);
+
+    const order = await buy(customer, product, 2);
+    const [alert, ...others] = alertsFor(order);
+    assert.equal(others.length, 0);
+    assert.ok(alert.to.includes(admin.email) && !alert.to.includes(customer.email));
+    assert.match(alert.html, new RegExp(`${customer.email}.*Cash on delivery.*919876543210.*http://shop.test/admin/orders/${order._id}`, 's'));
+
+    const before = mails.length;
+    for (const status of ['Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered']) {
+        assert.equal((await asAdmin('PUT', `/orders/${order._id}/status`, { status })).status, 200);
+    }
+    const sent = mails.slice(before);
+    assert.deepEqual(sent.map(({ to }) => to), [customer.email, customer.email]);
+    assert.match(sent[0].subject, /has shipped$/);
+    assert.match(sent[0].html, /2,100\.00 ready to pay on delivery/);
+    assert.match(sent[1].subject, /delivered$/);
+    assert.doesNotMatch(sent[1].html, /ready to pay/);
+
+    process.env.ORDER_ALERT_EMAIL = 'orders@shop.test';
+    assert.deepEqual(alertsFor(await buy(customer, product)).map(({ to }) => to), ['orders@shop.test']);
+});
+
 test('orders can still be cancelled after the stock records of a product change', async () => {
     const untracked = await createProduct({ colors: [], sizes: [], inventory: [] });
     await api('POST', '/carts/add', { product_id: untracked._id, qty: 1 }, customer.token);

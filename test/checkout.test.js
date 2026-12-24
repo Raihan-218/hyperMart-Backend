@@ -42,8 +42,7 @@ test('a cash order takes stock, empties the cart and sends an email', async () =
     assert.equal(await stockOf(product), 3);
     assert.equal(await Cart.countDocuments({ user: customer.id }), 0);
 
-    const mail = mails.at(-1);
-    assert.equal(mail.to, customer.email);
+    const mail = mails.findLast(({ to }) => to === customer.email);
     assert.match(mail.subject, /confirmed/);
     assert.match(mail.html, new RegExp(`http://shop.test/orders/${order._id}`));
     assert.doesNotMatch(mail.html, /<b>Asha/);

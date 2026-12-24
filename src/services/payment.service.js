@@ -10,7 +10,7 @@ import {
     fetchPayment,
     fetchRefund
 } from '../utils/razorpay.utils.js';
-import { buildOrderFromCart, removePurchasedItems, sendOrderEmail, takeStock } from './order.service.js';
+import { buildOrderFromCart, removePurchasedItems, sendPlacedOrderEmails, takeStock } from './order.service.js';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -35,7 +35,7 @@ export const placeCodOrder = async (userId, details) => {
         await removePurchasedItems(created, session);
         return created;
     });
-    await sendOrderEmail(order);
+    await sendPlacedOrderEmails(order);
     return order;
 };
 
@@ -145,7 +145,7 @@ export const settlePayment = async (order, paymentId) => {
     }
 
     if (!settled) return Order.findById(order._id);
-    await sendOrderEmail(settled);
+    await sendPlacedOrderEmails(settled);
     return settled;
 };
 

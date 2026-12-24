@@ -57,6 +57,7 @@ test('forged, borrowed and underpaid payments are refused', async () => {
 });
 
 test('a payment reported three times at once is captured and counted once', async () => {
+    await createUser('admin');
     const order = await startPayment();
     await addToCart(customer, product, 1, 'M'); // Added while paying.
     const payment = razorpay.pay(order.razorpayId, { status: 'authorized' });
@@ -73,7 +74,12 @@ test('a payment reported three times at once is captured and counted once', asyn
     assert.deepEqual([saved.status, saved.paymentStatus, saved.trackingHistory.length], ['Pending', 'paid', 1]);
     assert.equal(payment.status, 'captured');
     assert.equal(await stockOf(product), 4);
-    assert.equal(mails.length, mailCount + 1);
+    const number = order.id.slice(-8).toUpperCase();
+    assert.deepEqual(
+        mails.slice(mailCount).map(({ subject }) => subject).sort(),
+        [`HyperMart order #${number} confirmed`, `New order #${number}`],
+        'one email to the customer and one to the shop'
+    );
     assert.deepEqual((await Cart.find({ user: customer.id })).map(({ size }) => size), ['M'], 'only bought items leave the cart');
 });
 
