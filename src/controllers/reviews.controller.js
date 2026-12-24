@@ -1,6 +1,12 @@
 import mongoose from "mongoose";
 import { Review } from "../db/reviews.model.js";
 import { Product } from "../db/products.model.js";
+import { Order } from "../db/orders.model.js";
+
+// Only a delivered order counts, so nobody can review something they cancelled or never received.
+const hasReceived = async (userId, productId) => (
+    Boolean(await Order.exists({ user: userId, status: "Delivered", "items.product": productId }))
+);
 
 
 const updateProductRating = async (productId) => {
@@ -75,6 +81,9 @@ export const addReviews = async (req, res) => {
         if (!product) {
             return res.status(404).json({ message: "Product not found" });
         }
+        if (!(await hasReceived(userId, id))) {
+            return res.status(403).json({ message: "You can review this product after an order with it has been delivered to you." });
+        }
 
         const existing = await Review.findOne({
             product: id,
@@ -114,6 +123,17 @@ export const addReviews = async (req, res) => {
     }
 };
 
+
+export const getCanReview = async (req, res) => {
+    try {
+        const { id } = req.params;
+        if (!mongoose.isValidObjectId(id)) return res.status(400).json({ message: "Invalid product ID" });
+        return res.status(200).json({ canReview: await hasReceived(req.user._id, id) });
+    } catch (error) {
+        console.error(error);
+        return res.status(500).json({ message: "Internal Server Error" });
+    }
+};
 
 export const getReviews = async (req, res) => {
     try {

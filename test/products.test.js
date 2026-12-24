@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { before, test } from 'node:test';
-import { addToCart, api, checkout, createProduct, createUser, Product, stockOf, uploads } from './helpers/shop.js';
+import { addToCart, api, checkout, createProduct, createUser, Order, Product, stockOf, uploads } from './helpers/shop.js';
 
 let admin;
 let customer;
@@ -115,6 +115,33 @@ test('editing other product details keeps the current stock', async () => {
     assert.equal(await stockOf(product), 4);
 });
 
+const deliver = (user, product, status = 'Delivered') => Order.create({
+    user: user.id, status, totalAmount: 1050, items: [{ product: product._id, name: product.name, price: 1050, quantity: 1 }]
+});
+
+test('only customers who received the product can review it', async () => {
+    const [product, other] = [await createProduct(), await createProduct()];
+    const buyer = await createUser();
+    const path = `/reviews/${product._id}`;
+    const canReview = async () => (await api('GET', `${path}/can-review`, null, buyer.token)).body.canReview;
+    const review = () => api('POST', path, { rating: 1, comment: 'Hello' }, buyer.token);
+
+    await deliver(await createUser(), product); // Somebody else bought it.
+    await deliver(buyer, other); // The buyer received something else.
+    for (const status of ['Awaiting Payment', 'Out for Delivery', 'Cancelled']) await deliver(buyer, product, status);
+    assert.equal(await canReview(), false);
+    const refused = await review();
+    assert.equal(refused.status, 403);
+    assert.match(refused.body.message, /has been delivered/);
+    assert.equal((await Product.findById(product._id)).numReviews, 0);
+
+    await deliver(buyer, product);
+    assert.equal(await canReview(), true);
+    assert.equal((await review()).status, 201);
+    assert.equal((await api('GET', `${path}/can-review`)).status, 401);
+    assert.equal((await api('GET', path)).body.reviews.length, 1, 'anyone can read reviews');
+});
+
 test('a review average follows new and deleted reviews', async () => {
     const product = await createProduct();
     const other = await createUser();
@@ -123,6 +150,7 @@ test('a review average follows new and deleted reviews', async () => {
         const { averageRating, numReviews } = await Product.findById(product._id);
         return [averageRating, numReviews];
     };
+    await Promise.all([customer, other].map((user) => deliver(user, product)));
     await review(customer, 5);
     const { body } = await review(other, 1);
     assert.deepEqual(await summary(), [3, 2]);

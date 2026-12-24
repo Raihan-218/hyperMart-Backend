@@ -47,7 +47,7 @@ This backend powers authentication, product management, cart operations, order p
 
 ## ⭐ Reviews System
 
-* Add product reviews
+* Add product reviews, only after a delivered order
 * Delete reviews
 * Product rating calculation
 * Review fetching per product
@@ -333,7 +333,8 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 | Method | Endpoint                      | Description         |
 | ------ | ----------------------------- | ------------------- |
 | GET    | `/reviews/:id`                | Get product reviews |
-| POST   | `/reviews/:id`                | Add review          |
+| GET    | `/reviews/:id/can-review`     | Whether the signed-in customer may review this product |
+| POST   | `/reviews/:id`                | Add review. Only for customers with a delivered order for this product |
 | DELETE | `/reviews/comment/:commentId` | Delete review       |
 
 `POST /reviews/:id` accepts `{ "rating": 1, "comment": "..." }` through `{ "rating": 5, "comment": "..." }`. `GET /reviews/:id` returns review ratings and their associated comments.
