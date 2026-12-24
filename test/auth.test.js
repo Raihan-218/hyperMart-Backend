@@ -56,6 +56,17 @@ test('login gives the same answer for a wrong password and an unknown email', as
     assert.deepEqual([unknownEmail.status, unknownEmail.body], [wrongPassword.status, wrongPassword.body]);
 });
 
+test('only the shop\'s own website may use the backend', async () => {
+    const from = (origin) => api('GET', '/products', undefined, undefined, { Origin: origin });
+    const allowed = await from('http://shop.test');
+    assert.equal(allowed.status, 200);
+    assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://shop.test');
+
+    const refused = await from('http://shop.test.evil.test');
+    assert.equal(refused.status, 403);
+    assert.equal(refused.headers.get('access-control-allow-origin'), null);
+});
+
 test('customers cannot use admin routes', async () => {
     const user = await createUser();
     assert.equal((await api('GET', '/admin/users', null, user.token)).status, 403);

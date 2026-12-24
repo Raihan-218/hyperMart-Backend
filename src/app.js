@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
+import { createHttpError } from './utils/http.utils.js';
 
 dotenv.config();
 
@@ -10,7 +11,7 @@ const app = express();
 if (process.env.VERCEL) app.set('trust proxy', 1);
 const configuredOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, '')) // Browsers send the address without a slash at the end.
     .filter(Boolean);
 const localDevelopmentOrigins = process.env.NODE_ENV === 'production'
     ? []
@@ -22,7 +23,7 @@ app.use(cors({
         if (!origin || allowedOrigins.has(origin)) {
             return callback(null, true);
         }
-        return callback(new Error(`Origin ${origin} is not allowed by CORS`));
+        return callback(createHttpError(403, `Refused a request from ${origin}. If this is your shop, add it to CORS_ORIGIN.`));
     },
     credentials: true
 }));

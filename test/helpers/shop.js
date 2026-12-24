@@ -13,7 +13,7 @@ Object.assign(process.env, {
     NODE_ENV: 'test',
     VERCEL: '1', // Stops main.js from opening its own port.
     DB_URI: database.getUri('hypermart-test'),
-    CORS_ORIGIN: '',
+    CORS_ORIGIN: 'https://other.test, http://shop.test/',
     AccessTokenSecret: 'test-access-secret',
     AccessTokenExpiry: '1d',
     RefreshTokenSecret: 'test-refresh-secret',
