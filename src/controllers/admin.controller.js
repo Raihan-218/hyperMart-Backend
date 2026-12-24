@@ -1,8 +1,13 @@
-import { User, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
+import { User } from '../db/users.models.js';
 import { AWAITING_PAYMENT, Order } from '../db/orders.model.js';
+import { cancelOrder } from '../services/cancel.service.js';
+import { sendOrderEmail } from '../services/order.service.js';
 import { refundOrder } from '../services/payment.service.js';
+import { getShopStats, REFUND_DUE } from '../services/stats.service.js';
+import { escapeRegex, pageInfo, queryText, readPage } from '../utils/query.utils.js';
 import mongoose from 'mongoose';
 
+const ROLES = ['user', 'employee', 'admin'];
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered'];
 const NEXT_ORDER_STATUS = {
     Pending: 'Confirmed',
@@ -12,13 +17,57 @@ const NEXT_ORDER_STATUS = {
     'Out for Delivery': 'Delivered'
 };
 
-// Get all users
-export const getAllUsers = async (req, res) => {
+export const getStats = async (req, res) => {
     try {
-        const users = await User.find().select(PUBLIC_USER_PROJECTION);
-        return res.status(200).json(users);
+        const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+        return res.status(200).json(await getShopStats(days));
     } catch (error) {
-        return res.status(500).json({ message: "Error fetching all users" });
+        console.error('Fetching shop statistics failed:', error);
+        return res.status(500).json({ message: 'Unable to load shop statistics.' });
+    }
+};
+
+const usersMatching = (search) => {
+    const matches = new RegExp(escapeRegex(search), 'i');
+    return { $or: [{ fullName: matches }, { email: matches }, { phoneNumber: matches }] };
+};
+
+export const getUsers = async (req, res) => {
+    try {
+        const paging = readPage(req.query, { limit: 20, maxLimit: 100 });
+        const search = queryText(req.query.search);
+        const query = {
+            ...(ROLES.includes(req.query.role) && { role: req.query.role }),
+            ...(search && usersMatching(search))
+        };
+        const [users, total] = await Promise.all([
+            User.find(query).select('fullName email phoneNumber role createdAt').sort({ createdAt: -1, _id: -1 }).skip(paging.skip).limit(paging.limit).lean(),
+            User.countDocuments(query)
+        ]);
+        return res.status(200).json({ users, pagination: pageInfo(paging, total) });
+    } catch (error) {
+        console.error('Fetching users failed:', error);
+        return res.status(500).json({ message: 'Unable to fetch users.' });
+    }
+};
+
+export const updateUserRole = async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const { role } = req.body || {};
+        if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid user ID.' });
+        if (!ROLES.includes(role)) return res.status(400).json({ message: 'Choose a valid role.' });
+        // This also means the shop always keeps at least one admin.
+        if (String(req.user._id) === userId) return res.status(409).json({ message: 'You cannot change your own role.' });
+
+        const user = await User.findByIdAndUpdate(userId, { $set: { role } }, { new: true })
+            .select('fullName email phoneNumber role createdAt')
+            .lean();
+        if (!user) return res.status(404).json({ message: 'User not found.' });
+        return res.status(200).json({ message: 'Role updated.', user });
+    } catch (error) {
+        console.error('Changing a role failed:', error);
+        return res.status(500).json({ message: 'Unable to change this role.' });
     }
 };
 
@@ -35,15 +84,67 @@ export const getDeliveryPeople = async (req, res) => {
     }
 };
 
+const ordersMatching = async (search) => {
+    const text = search.replace(/^#/, '');
+    const users = await User.find(usersMatching(text)).select('_id').limit(500).lean();
+    const digits = text.replace(/[\s()+-]/g, '');
+    return {
+        $or: [
+            { user: { $in: users.map(({ _id }) => _id) } },
+            // The order number customers see is the end of the ID.
+            ...(/^[0-9a-f]{4,24}$/i.test(text) ? [{ $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: `${text}$`, options: 'i' } } }] : []),
+            ...(/^\d{4,}$/.test(digits) ? [{ contactPhone: new RegExp(digits) }] : [])
+        ]
+    };
+};
+
 export const getAllOrders = async (req, res) => {
     try {
-        const orders = await Order.find({ status: { $ne: AWAITING_PAYMENT } }).sort({ createdAt: -1 }).populate('user', 'fullName email');
-        return res.status(200).json(orders);
-
+        const paging = readPage(req.query, { limit: 20, maxLimit: 100 });
+        const { status, refund } = req.query;
+        const search = queryText(req.query.search);
+        const query = {
+            $and: [
+                { status: { $ne: AWAITING_PAYMENT } },
+                ...([...ORDER_STATUSES, 'Cancelled'].includes(status) ? [{ status }] : []),
+                ...(refund === 'due' ? [REFUND_DUE] : []),
+                ...(search ? [await ordersMatching(search)] : [])
+            ]
+        };
+        const [orders, total] = await Promise.all([
+            Order.find(query)
+                .select('user status totalAmount paymentMethod paymentStatus refundStatus contactPhone createdAt')
+                .sort({ createdAt: -1, _id: -1 }).skip(paging.skip).limit(paging.limit)
+                .populate('user', 'fullName email')
+                .lean(),
+            Order.countDocuments(query)
+        ]);
+        return res.status(200).json({ orders, pagination: pageInfo(paging, total) });
     } catch (error) {
-        return res.status(500).json({ message: "Internal Server Error " })
+        console.error('Fetching orders failed:', error);
+        return res.status(500).json({ message: 'Unable to fetch orders.' });
     }
-}
+};
+
+export const cancelOrderAsAdmin = async (req, res) => {
+    try {
+        const reason = req.body?.reason;
+        if (typeof reason !== 'string' || !reason.trim()) {
+            return res.status(400).json({ message: 'Give a reason. The customer will see it.' });
+        }
+        const order = await cancelOrder({ _id: req.params.orderId }, reason);
+        await sendOrderEmail(order, { cancelledByShop: true });
+        const { status, cancelledAt, cancellationReason, paymentStatus, refundStatus, refundId, trackingHistory } = order;
+        return res.status(200).json({
+            message: 'Order cancelled.',
+            order: { status, cancelledAt, cancellationReason, paymentStatus, refundStatus, refundId, trackingHistory }
+        });
+    } catch (error) {
+        if (error.status) return res.status(error.status).json({ message: error.message });
+        console.error('Admin order cancellation failed:', error);
+        return res.status(500).json({ message: 'Unable to cancel this order.' });
+    }
+};
 
 export const getOrderDetails = async (req, res) => {
     try {
@@ -102,7 +203,7 @@ export const updateOrderStatus = async (req, res) => {
         }
 
         if (status === 'Cancelled') {
-            return res.status(400).json({ message: "Use the customer cancellation flow to cancel an order." });
+            return res.status(400).json({ message: "Use the cancel action to cancel an order." });
         }
         if (hasStatus && !ORDER_STATUSES.includes(status)) {
             return res.status(400).json({ message: 'Invalid order status.' });

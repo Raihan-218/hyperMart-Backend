@@ -82,6 +82,8 @@ export const api = async (method, path, body, token, headers = {}) => {
     return { status: response.status, headers: response.headers, body: await response.json().catch(() => null) };
 };
 
+export const fetchPage = (path) => realFetch(`http://127.0.0.1:${server.address().port}${path}`);
+
 export const PASSWORD = 'correct horse';
 let userCount = 0;
 

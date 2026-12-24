@@ -37,7 +37,7 @@ test('starting a payment changes nothing and stays out of order lists', async ()
 
     const admin = await createUser('admin');
     assert.equal((await api('GET', '/users/orders', null, customer.token)).body.orders.length, 0);
-    assert.ok((await api('GET', '/admin/orders', null, admin.token)).body.every(({ status }) => status !== 'Awaiting Payment'));
+    assert.ok((await api('GET', '/admin/orders', null, admin.token)).body.orders.every(({ status }) => status !== 'Awaiting Payment'));
 });
 
 test('forged, borrowed and underpaid payments are refused', async () => {

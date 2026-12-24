@@ -96,7 +96,7 @@ export const removePurchasedItems = async (order, session) => {
 const money = (amount) => `₹${Number(amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 // Never throws: a mail problem must not make a placed order look like a failed one.
-export const sendOrderEmail = async (order) => {
+export const sendOrderEmail = async (order, { cancelledByShop = false } = {}) => {
     if (!isEmailConfigured()) {
         console.warn(`Order email skipped for ${order._id}: SMTP is not configured.`);
         return;
@@ -107,7 +107,10 @@ export const sendOrderEmail = async (order) => {
 
         const number = String(order._id).slice(-8).toUpperCase();
         const cancelled = order.status === 'Cancelled';
-        const intro = cancelled
+        const refunded = order.paymentStatus !== 'pending';
+        const intro = cancelledByShop
+            ? `Sorry, we had to cancel your order. ${escapeHtml(order.cancellationReason)}${refunded ? ' Your full payment is being refunded.' : ' You have not been charged.'}`
+            : cancelled
             ? 'Sorry, an item in your order sold out before your payment completed, so we cancelled the order. Your full payment is being refunded.'
             : `Thanks for shopping with HyperMart. Your order is placed${order.paymentMethod === 'cod' ? `. Please keep ${money(order.totalAmount)} ready to pay on delivery` : ' and your payment was received'}.`;
         const rows = order.items.map((item) => `
@@ -118,7 +121,7 @@ export const sendOrderEmail = async (order) => {
 
         await sendMail({
             to: user.email,
-            subject: cancelled ? `HyperMart order #${number} cancelled, refund started` : `HyperMart order #${number} confirmed`,
+            subject: cancelled ? `HyperMart order #${number} cancelled${refunded ? ', refund started' : ''}` : `HyperMart order #${number} confirmed`,
             html: `
       <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1f2937; max-width: 560px;">
         <h2>Hello ${escapeHtml(user.fullName)},</h2>

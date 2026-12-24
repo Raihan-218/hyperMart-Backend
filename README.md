@@ -189,7 +189,7 @@ RAZORPAY_KEY_ID=your_razorpay_key_id
 RAZORPAY_KEY_SECRET=your_razorpay_key_secret
 RAZORPAY_WEBHOOK_SECRET=a_long_random_text_you_choose
 
-# Used for the links in emails
+# The address of the shop, used for links in emails and in the sitemap
 FRONTEND_URL=http://localhost:5173
 
 EMAIL_HOST=your_smtp_host
@@ -288,6 +288,10 @@ Visitor IP addresses are read from the proxy only on Vercel. On another host, se
 | PATCH  | `/products/:id/stock`         | Update variant stock (Admin) |
 | DELETE | `/products/delete/:id`        | Delete product      |
 
+`GET /products` takes `search`, `category`, `type`, `color`, `size`, `minPrice`, `maxPrice`, `inStock=true`, `sort` (`newest`, `price_asc`, `price_desc`, `rating`, `name`), `page` and `limit`. Search looks at the name, type, color and category, and every word must match. The response also lists the `types`, `colors` and `sizes` to filter by, unless `options=false`. Descriptions are only returned by `GET /products/:id`.
+
+`GET /sitemap.xml` (without `/api/v1`) lists every product page for search engines. It uses `FRONTEND_URL`.
+
 Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), and `inventory` (`[{ color, size, stock }]`). Inventory is the source of stock availability for each color-size variant. Product detail clients should use `GET /products/:id` for these options and submit the selected `color` and `size` with cart additions.
 
 `PATCH /products/:id/stock` takes `{ "changes": [{ "color", "size", "from", "to" }] }`. It returns `409` with the latest product if any `from` value is out of date, so an admin edit cannot overwrite a new order. When `PUT /products/updateProduct/:id` includes `inventory`, send the original list as `expectedInventory` to get the same protection. Every product needs at least one color and one size.
@@ -337,8 +341,11 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 
 | Method | Endpoint             | Description         |
 | ------ | -------------------- | ------------------- |
-| GET    | `/admin/users`       | Get all users       |
-| GET    | `/admin/orders`      | Get all orders      |
+| GET    | `/admin/stats`       | Sales, best sellers and low stock for the last `days` (7, 30 or 90) |
+| GET    | `/admin/users`       | List people. Filters: `search`, `role`, `page`, `limit` |
+| PATCH  | `/admin/users/:userId/role` | Set `role` to `user`, `employee` or `admin`. Your own role cannot be changed |
+| GET    | `/admin/orders`      | List orders. Filters: `search`, `status`, `refund=due`, `page`, `limit` |
+| POST   | `/admin/orders/:orderId/cancel` | Cancel an order that has not shipped, with a `reason` the customer sees |
 | PUT    | `/admin/orders/:orderId/status` | Update order status |
 | POST   | `/admin/orders/:orderId/refund` | Retry or check a refund |
 

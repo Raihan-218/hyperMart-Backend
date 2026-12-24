@@ -29,4 +29,6 @@ const reviewSchema = new Schema({
   }]
 }, { timestamps: true });
 
+reviewSchema.index({ product: 1, createdAt: -1 });
+
 export const Review = mongoose.model('Review', reviewSchema);

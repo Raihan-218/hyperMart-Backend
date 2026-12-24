@@ -40,11 +40,13 @@ import productRouter from './routes/products.route.js'
 import cartRouter from './routes/carts.routes.js';
 import reviewRouter from './routes/review.routes.js'
 import paymentRouter from './routes/payment.routes.js';
+import { getSitemap } from './controllers/sitemap.controller.js';
 app.get("/", (req, res) => {
   res.send("Backend is live 🚀");
 });
 
 
+app.get("/sitemap.xml", getSitemap);
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/products",productRouter);

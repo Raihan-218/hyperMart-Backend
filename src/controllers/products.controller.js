@@ -1,5 +1,10 @@
 import { Product } from "../db/products.model.js";
 import { deleteOnCloudinary, uploadOnCloudinary } from "../utils/cloudinary.utils.js";
+import { Cart } from "../db/carts.model.js";
+import { Review } from "../db/reviews.model.js";
+import { User } from "../db/users.models.js";
+import { buildProductQuery, sortSizes, uniqueNames } from "../utils/productSearch.utils.js";
+import { pageInfo, readPage } from "../utils/query.utils.js";
 import mongoose from "mongoose";
 import fs from "fs";
 
@@ -103,37 +108,33 @@ const parseSizes = (value) => {
     return [...new Set(sizes.map((size) => String(size).trim()).filter(Boolean))];
 };
 
+const PRODUCT_SORTS = {
+    newest: { createdAt: -1 },
+    price_asc: { price: 1 },
+    price_desc: { price: -1 },
+    rating: { averageRating: -1, numReviews: -1 },
+    name: { name: 1 },
+};
+
+const getFilterOptions = async (base) => {
+    const [types, colors, sizes] = await Promise.all(["type", "colors.name", "sizes"].map((field) => Product.distinct(field, base)));
+    return { types: uniqueNames(types), colors: uniqueNames(colors), sizes: sortSizes(uniqueNames(sizes)) };
+};
+
 export const getProducts = async (req, res) => {
     try {
-        const { category, type, search, sort } = req.query;
-        const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-        const limit = Math.min(48, Math.max(1, Number.parseInt(req.query.limit, 10) || 12));
-        let query = {};
-        if (category) query.category = category;
-        if (type) query.type = type;
-        const minPrice = Number(req.query.minPrice);
-        const maxPrice = Number(req.query.maxPrice);
-        if (req.query.minPrice !== undefined || req.query.maxPrice !== undefined) {
-            query.price = {};
-            if (Number.isFinite(minPrice)) query.price.$gte = minPrice;
-            if (Number.isFinite(maxPrice)) query.price.$lte = maxPrice;
-        }
-        if (search?.trim()) query.name = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
-        if (req.query.inStock === "true") query["inventory.stock"] = { $gt: 0 };
+        const paging = readPage(req.query, { limit: 12, maxLimit: 48 });
+        const { base, full } = buildProductQuery(req.query);
+        const sort = Object.hasOwn(PRODUCT_SORTS, req.query.sort) ? PRODUCT_SORTS[req.query.sort] : PRODUCT_SORTS.newest;
 
-        const sortOptions = {
-            newest: { createdAt: -1 },
-            price_asc: { price: 1 },
-            price_desc: { price: -1 },
-            rating: { averageRating: -1, numReviews: -1 },
-            name: { name: 1 },
-        };
-        const [products, total, types] = await Promise.all([
-            Product.find(query).sort(sortOptions[sort] || { createdAt: -1 }).skip((page - 1) * limit).limit(limit),
-            Product.countDocuments(query),
-            Product.distinct("type", category ? { category } : {}),
+        const [products, total, options] = await Promise.all([
+            // _id settles ties, so that no product repeats or goes missing between pages.
+            Product.find(full).sort({ ...sort, _id: -1 }).skip(paging.skip).limit(paging.limit).select("-description -__v").lean(),
+            Product.countDocuments(full),
+            // Pages without filter controls skip this extra work.
+            req.query.options === "false" ? {} : getFilterOptions(base),
         ]);
-        return res.status(200).json({ products, types: types.filter(Boolean).sort(), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+        return res.status(200).json({ products, ...options, pagination: pageInfo(paging, total) });
     } catch (error) {
         console.log('ERROR :', error);
         return res.status(500).json({ message: "Internal Server Error" })
@@ -478,19 +479,25 @@ export const updateStock = async (req, res) => {
 export const deleteProduct = async (req, res) => {
     try {
         const { id } = req.params;
-
-        const product = await Product.findById(id);
-
-        if (!product)
-            return res.status(404).json({ message: "product not found" })
-
-        for (let file of product.images) {
-            await deleteOnCloudinary(file.public_id);
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid product ID" });
         }
 
-        await Product.findByIdAndDelete(id);
+        // Past orders keep their own copy of the name and price, so they are not affected.
+        const product = await Product.findByIdAndDelete(id);
+        if (!product)
+            return res.status(404).json({ message: "Product not found" })
 
-        return res.status(200).json({ message: "product deleted successfully" })
+        const cleanups = await Promise.allSettled([
+            Cart.deleteMany({ product: id }),
+            Review.deleteMany({ product: id }),
+            User.updateMany({ wishlist: id }, { $pull: { wishlist: id } }),
+            ...product.images.filter((image) => image.public_id).map((image) => deleteOnCloudinary(image.public_id)),
+        ]);
+        cleanups.filter(({ status }) => status === "rejected")
+            .forEach(({ reason }) => console.error(`Cleaning up after deleted product ${id} failed:`, reason));
+
+        return res.status(200).json({ message: "Product deleted successfully" })
 
     } catch (error) {
         console.log("ERROR :", error);
