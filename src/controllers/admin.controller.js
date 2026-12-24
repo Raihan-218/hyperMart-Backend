@@ -1,4 +1,4 @@
-import { User } from '../db/users.models.js';
+import { User, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
 import { Order } from '../db/orders.model.js';
 import mongoose from 'mongoose';
 
@@ -14,7 +14,7 @@ const NEXT_ORDER_STATUS = {
 // Get all users
 export const getAllUsers = async (req, res) => {
     try {
-        const users = await User.find().select("-password");
+        const users = await User.find().select(PUBLIC_USER_PROJECTION);
         return res.status(200).json(users);
     } catch (error) {
         return res.status(500).json({ message: "Error fetching all users" });

@@ -5,6 +5,10 @@ import bcrypt from 'bcrypt';
 
 const Schema = mongoose.Schema;
 
+// Fields that must never be sent to a client.
+export const PRIVATE_USER_FIELDS = ['password', 'refreshToken', 'emailVerificationToken', 'emailVerificationExpires'];
+export const PUBLIC_USER_PROJECTION = PRIVATE_USER_FIELDS.map((field) => `-${field}`).join(' ');
+
 export const addressSchema = new Schema({
   street: {
     type: String,

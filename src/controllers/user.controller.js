@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import nodemailer from 'nodemailer';
-import { User } from '../db/users.models.js';
+import { User, PRIVATE_USER_FIELDS, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
 import { Product } from '../db/products.model.js';
 import { Order } from '../db/orders.model.js';
 
@@ -79,6 +79,12 @@ const sendVerificationEmail = async (user, token) => {
   });
 };
 
+// Accepts common ways of writing a number, e.g. "+91 98765 43210", "0091-98765-43210" or "098765 43210".
+const normalizePhoneNumber = (value) => String(value)
+  .replace(/[\s().-]/g, '')
+  .replace(/^00/, '+')
+  .replace(/^0(?=\d{10}$)/, '');
+
 const normalizeAddressPayload = (user, addressInput) => {
   const storedAddress = user?.address || {};
   const rawAddress = typeof addressInput === 'object' && addressInput !== null ? addressInput : {};
@@ -128,7 +134,7 @@ export const userRegister = async (req, res) => {
       await user.save({ validateBeforeSave: false });
     }
 
-    const createdUser = await User.findById(user._id).select('-password -refreshToken');
+    const createdUser = await User.findById(user._id).select(PUBLIC_USER_PROJECTION);
 
     return res.status(201).json({
       message: emailVerificationEnabled()
@@ -204,8 +210,7 @@ export const userLogin = async (req, res) => {
     const { accessToken, refreshToken } = await generateRefreshTokenandAccessToken(user._id);
 
     const loggedInUser = user.toObject();
-    delete loggedInUser.password;
-    delete loggedInUser.refreshToken;
+    PRIVATE_USER_FIELDS.forEach((field) => delete loggedInUser[field]);
     delete loggedInUser.__v;
     delete loggedInUser.createdAt;
     delete loggedInUser.updatedAt;
@@ -242,7 +247,7 @@ export const userLogOut = async (req, res) => {
 
 export const userProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id).select('-password -refreshToken').lean();
+    const user = await User.findById(req.user._id).select(PUBLIC_USER_PROJECTION).lean();
 
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -390,7 +395,7 @@ export const updateProfile = async (req, res) => {
 
     const updates = {};
     if (fullName) updates.fullName = String(fullName).trim();
-    if (phoneNumber !== undefined) updates.phoneNumber = phoneNumber ? String(phoneNumber).trim() : '';
+    if (phoneNumber !== undefined) updates.phoneNumber = phoneNumber ? normalizePhoneNumber(phoneNumber) : '';
 
     const nextAddress = normalizeAddressPayload(currentUser, address);
     if (city !== undefined) nextAddress.city = String(city).trim();
@@ -410,12 +415,15 @@ export const updateProfile = async (req, res) => {
     const updatedUser = await User.findByIdAndUpdate(req.user._id, { $set: updates }, {
       new: true,
       runValidators: true
-    }).select('-refreshToken -password');
+    }).select(PUBLIC_USER_PROJECTION);
 
     if (!updatedUser) return res.status(404).json({ message: 'User not found' });
 
     return res.status(200).json({ user: updatedUser, message: 'Profile updated successfully' });
   } catch (error) {
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: Object.values(error.errors)[0]?.message || error.message });
+    }
     console.log('Error:', error);
     return res.status(500).json({ message: 'Internal Server Error' });
   }
@@ -579,7 +587,7 @@ export const updateAddress = async (req, res) => {
     }, {
       new: true,
       runValidators: true
-    });
+    }).select(PUBLIC_USER_PROJECTION);
 
     if (!updatedAddress) {
       return res.status(500).json({ message: 'Internal Server Error' });
@@ -598,7 +606,7 @@ export const deleteAddress = async (req, res) => {
       $unset: { address: 1 }
     }, {
       new: true
-    }).select('-password -refreshToken');
+    }).select(PUBLIC_USER_PROJECTION);
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });

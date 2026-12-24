@@ -3,6 +3,17 @@ import { Review } from "../db/reviews.model.js";
 import { Product } from "../db/products.model.js";
 
 
+const updateProductRating = async (productId) => {
+    const reviews = await Review.find({ product: productId }).select("rating").lean();
+    const averageRating = reviews.length
+        ? reviews.reduce((total, review) => total + Number(review.rating || 0), 0) / reviews.length
+        : 0;
+    const summary = { averageRating, numReviews: reviews.length };
+
+    await Product.findByIdAndUpdate(productId, summary);
+    return summary;
+};
+
 export const deleteReview = async (req, res) => {
     try {
         const userId = req.user?._id
@@ -25,9 +36,13 @@ export const deleteReview = async (req, res) => {
         if (!review)
             return res.status(404).json({ message: "review not found" })
         
-        await review.save();
+        // Once its last comment is gone the review is deleted, so its rating stops counting.
+        if (review.comments.length === 0) {
+            await Review.deleteOne({ _id: review._id, comments: { $size: 0 } });
+        }
+        const productRating = await updateProductRating(review.product);
 
-        return res.status(200).json({ message: "Review Deleted successfully", review })
+        return res.status(200).json({ message: "Review Deleted successfully", review, ...productRating })
 
     } catch (error) {
         console.log(error);
@@ -84,16 +99,7 @@ export const addReviews = async (req, res) => {
             newReview = await existing.save();
         }
 
-        const reviews = await Review.find({ product: id });
-
-        const avg = reviews.length
-            ? reviews.reduce((acc, r) => acc + Number(r.rating || 0), 0) / reviews.length
-            : 0;
-
-        await Product.findByIdAndUpdate(id, {
-            averageRating: avg,
-            numReviews: reviews.length
-        });
+        await updateProductRating(id);
 
         return res.status(201).json({
             message: "Review added successfully",
@@ -125,7 +131,7 @@ export const getReviews = async (req, res) => {
 
     } catch (error) {
         console.error(error)
-        return res.status(500).json({ message: "Internal Server ERROR", error: error.message, stack: error.stack })
+        return res.status(500).json({ message: "Internal Server ERROR" })
 
     }
 }

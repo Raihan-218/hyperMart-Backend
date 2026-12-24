@@ -75,6 +75,23 @@ const parseInventory = (value) => {
     return normalizedInventory;
 };
 
+const STOCK_CONFLICT_MESSAGE = "Stock changed while you were editing, for example because of a new order. Reload the latest stock and try again.";
+const INVENTORY_REQUIRED_MESSAGE = 'Add at least one color and one size so stock can be tracked. Use "One Size" if the product has no sizes.';
+
+const inventorySignature = (inventory = []) => JSON.stringify(
+    inventory.map((item) => [String(item.color).trim(), String(item.size).trim(), Number(item.stock)]).sort()
+);
+
+// Matches a product only while its inventory is exactly as it was when it was read.
+const unchangedInventoryFilter = (inventory = []) => (
+    inventory.length === 0
+        ? { "inventory.0": { $exists: false } }
+        : {
+            inventory: { $size: inventory.length },
+            $and: inventory.map(({ color, size, stock }) => ({ inventory: { $elemMatch: { color, size, stock } } }))
+        }
+);
+
 const parseSizes = (value) => {
     if (value == null || value === "") return [];
     const sizes = typeof value === "string" ? JSON.parse(value) : value;
@@ -101,7 +118,7 @@ export const getProducts = async (req, res) => {
             if (Number.isFinite(minPrice)) query.price.$gte = minPrice;
             if (Number.isFinite(maxPrice)) query.price.$lte = maxPrice;
         }
-        if (search?.trim()) query.name = { $regex: search.trim().replace(/[.*+?^${}()|[\\]\\]/g, "\\$&"), $options: "i" };
+        if (search?.trim()) query.name = { $regex: search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
         if (req.query.inStock === "true") query["inventory.stock"] = { $gt: 0 };
 
         const sortOptions = {
@@ -119,7 +136,7 @@ export const getProducts = async (req, res) => {
         return res.status(200).json({ products, types: types.filter(Boolean).sort(), pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
     } catch (error) {
         console.log('ERROR :', error);
-        return res.status(500).json({ message: "Internal Server Error", error: error.message, stack: error.stack })
+        return res.status(500).json({ message: "Internal Server Error" })
     }
 }
 
@@ -155,6 +172,10 @@ export const addproducts = async (req, res) => {
             }
         } catch (error) {
             return res.status(400).json({ message: error.message || "colors, sizes, or inventory must be valid arrays" });
+        }
+
+        if (inventory.length === 0) {
+            return res.status(400).json({ message: INVENTORY_REQUIRED_MESSAGE });
         }
 
         if (!req.files || req.files.length === 0)
@@ -243,6 +264,7 @@ export const updateProduct = async (req, res) => {
         }
 
         const body = req.body || {};
+        const currentInventory = product.inventory.map(({ color, size, stock }) => ({ color, size, stock }));
         const updates = {};
         if (Object.hasOwn(body, "name")) {
             if (typeof body.name !== "string" || !body.name.trim()) {
@@ -285,6 +307,14 @@ export const updateProduct = async (req, res) => {
             if (Object.hasOwn(body, "colors")) updates.colors = parseColors(body.colors);
             if (Object.hasOwn(body, "sizes")) updates.sizes = parseSizes(body.sizes);
             if (Object.hasOwn(body, "inventory")) updates.inventory = parseInventory(body.inventory);
+            if (updates.inventory?.length === 0) throw new Error(INVENTORY_REQUIRED_MESSAGE);
+            // The inventory the editor started from; if it is stale, saving would undo recent orders.
+            if (
+                Object.hasOwn(body, "expectedInventory") &&
+                inventorySignature(parseInventory(body.expectedInventory)) !== inventorySignature(currentInventory)
+            ) {
+                return res.status(409).json({ message: STOCK_CONFLICT_MESSAGE });
+            }
         } catch (error) {
             return res.status(400).json({ message: error.message || "Colors, sizes, or inventory must be valid arrays" });
         }
@@ -345,6 +375,8 @@ export const updateProduct = async (req, res) => {
         const originalImages = product.images.map((image) => ({ url: image.url, public_id: image.public_id }));
         if (imagesChanged) product.images = [...retainedImages, ...uploadedImages];
         product.set(updates);
+        // Orders can also arrive while images upload, so re-check the stock as part of the save itself.
+        if (updates.inventory) product.$where = unchangedInventoryFilter(currentInventory);
         const updatedProduct = await product.save();
 
         let imageCleanupWarning = false;
@@ -377,6 +409,9 @@ export const updateProduct = async (req, res) => {
             }
         }
         console.log("ERROR :", error);
+        if (["DocumentNotFoundError", "VersionError"].includes(error.name)) {
+            return res.status(409).json({ message: STOCK_CONFLICT_MESSAGE });
+        }
         if (error.code === 11000) {
             return res.status(409).json({ message: "A product with conflicting data already exists" });
         }
@@ -386,6 +421,56 @@ export const updateProduct = async (req, res) => {
         return res.status(500).json({ message: "Internal Server Error" })
     } finally {
         removeLocalUploads(req.files);
+    }
+}
+
+
+// Changes individual stock counts, and only if each one still has the value the admin saw.
+export const updateStock = async (req, res) => {
+    let session;
+    try {
+        const { id } = req.params;
+        const changes = req.body?.changes;
+
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            return res.status(400).json({ message: "Invalid product ID" });
+        }
+        const isStockCount = (value) => Number.isInteger(value) && value >= 0;
+        if (!Array.isArray(changes) || changes.length === 0 || !changes.every((change) => (
+            typeof change?.color === "string" && typeof change?.size === "string" &&
+            isStockCount(change.from) && isStockCount(change.to)
+        ))) {
+            return res.status(400).json({ message: "Stock must be a non-negative whole number" });
+        }
+
+        let conflict = false;
+        session = await mongoose.startSession();
+        await session.withTransaction(async () => {
+            conflict = false;
+            for (const { color, size, from, to } of changes) {
+                const result = await Product.updateOne(
+                    { _id: id, inventory: { $elemMatch: { color, size, stock: from } } },
+                    { $set: { "inventory.$.stock": to } },
+                    { session }
+                );
+                if (result.matchedCount !== 1) {
+                    conflict = true;
+                    await session.abortTransaction();
+                    return;
+                }
+            }
+        });
+
+        const product = await Product.findById(id);
+        if (!product) return res.status(404).json({ message: "Product not found" });
+        if (conflict) return res.status(409).json({ message: STOCK_CONFLICT_MESSAGE, product });
+
+        return res.status(200).json({ message: "Stock updated successfully", updatedProduct: product });
+    } catch (error) {
+        console.error("Updating stock failed:", error);
+        return res.status(500).json({ message: "Internal Server Error" });
+    } finally {
+        if (session) await session.endSession();
     }
 }
 

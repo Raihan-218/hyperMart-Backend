@@ -1,10 +1,15 @@
+import crypto from "crypto";
+import os from "os";
 import multer from "multer";
+
+// Files only wait here until they are sent to Cloudinary. The system temp folder is the
+// only writable location on Vercel, and unlike ./public it is not served to visitors.
 const storage = multer.diskStorage({
     destination: function(req , file , cb){
-        cb(null , "./public")
+        cb(null , os.tmpdir())
     },
     filename: function(req , file ,cb){
-        cb(null ,Date.now() + "-" + file.originalname);
+        cb(null , `hypermart-${crypto.randomUUID()}`);
     }
 })
 
