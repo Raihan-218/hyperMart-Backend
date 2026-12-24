@@ -20,6 +20,11 @@ export const verifyJWT = async (req, res, next) => {
             return res.status(401).json({ message: "Unauthorized access: User not found" });
         }
 
+        // Changing a password raises tokenVersion, which ends every earlier session
+        if ((decodedToken.tokenVersion ?? 0) !== user.tokenVersion) {
+            return res.status(401).json({ message: "Your session has ended. Please log in again." });
+        }
+
         // Attach the user object to the request for later use in the route handler
         req.user = user;
 

@@ -18,13 +18,18 @@ import {
   verifyEmail,
   resendVerificationEmail
 } from '../controllers/user.controller.js';
+import { changePassword, forgotPassword, resetPassword } from '../controllers/password.controller.js';
+import { changePasswordLimit, emailLimits, loginLimits, registerLimit, resetPasswordLimit } from '../middleware/rateLimit.middleware.js';
 import { verifyJWT } from '../middleware/auth.middleware.js';
 
 const router = Router();
 
-router.post('/register', userRegister);
-router.post('/login', userLogin);
-router.post('/resend-verification', resendVerificationEmail);
+router.post('/register', registerLimit, userRegister);
+router.post('/login', loginLimits, userLogin);
+router.post('/resend-verification', emailLimits, resendVerificationEmail);
+router.post('/forgot-password', emailLimits, forgotPassword);
+router.post('/reset-password', resetPasswordLimit, resetPassword);
+router.post('/change-password', verifyJWT, changePasswordLimit, changePassword);
 router.get('/verify-email', verifyEmail);
 router.post('/logout', verifyJWT, userLogOut);
 

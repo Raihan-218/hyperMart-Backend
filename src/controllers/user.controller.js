@@ -1,37 +1,18 @@
-import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { User, PRIVATE_USER_FIELDS, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
+import bcrypt from 'bcrypt';
+import { hashToken, User, PRIVATE_USER_FIELDS, PUBLIC_USER_PROJECTION } from '../db/users.models.js';
 import { Product } from '../db/products.model.js';
 import { AWAITING_PAYMENT, Order } from '../db/orders.model.js';
 import { tryRefundOrder } from '../services/payment.service.js';
 import { escapeHtml, frontendUrl, sendMail } from '../utils/email.utils.js';
+import { getPasswordProblem } from '../utils/password.utils.js';
 import { normalizePhoneNumber } from '../utils/phone.utils.js';
+import { authCookieOptions, issueSession } from '../utils/session.utils.js';
 
-const authCookieOptions = {
-  httpOnly: true,
-  secure: true,
-  sameSite: 'none'
-};
+// Compared against when no account matches, so that both cases take equally long.
+const UNUSED_PASSWORD_HASH = '$2b$10$rvToLVuvF4js0ZXYCgA6QurjY8FsctAglcmZrYXDg.0CIj/SZE6Le';
 
 const emailVerificationEnabled = () => process.env.EMAIL_VERIFICATION_ENABLED === 'true';
-
-const generateRefreshTokenandAccessToken = async (userId) => {
-  try {
-    const user = await User.findById(userId);
-    if (!user) throw new Error('User not found');
-
-    const accessToken = user.generateAccessToken();
-    const refreshToken = user.generateRefreshToken();
-
-    user.refreshToken = refreshToken;
-    await user.save({ validateBeforeSave: false });
-
-    return { accessToken, refreshToken };
-  } catch (error) {
-    console.error('Token Generation Error:', error);
-    throw new Error('Token Error');
-  }
-};
 
 const buildVerificationLink = (token) => frontendUrl(`/verify-email?token=${encodeURIComponent(token)}`);
 
@@ -74,11 +55,13 @@ const normalizeAddressPayload = (user, addressInput) => {
 
 export const userRegister = async (req, res) => {
   try {
-    const { fullName, email, password } = req.body;
+    const { fullName, email, password } = req.body ?? {};
 
     if (!fullName || !email || !password) {
       return res.status(400).json({ message: 'All fields are required' });
     }
+    const passwordProblem = getPasswordProblem(password);
+    if (passwordProblem) return res.status(400).json({ message: passwordProblem });
 
     const existingUser = await User.findOne({ email: String(email).trim().toLowerCase() });
     if (existingUser) {
@@ -128,7 +111,7 @@ export const resendVerificationEmail = async (req, res) => {
       return res.status(400).json({ message: 'Email verification is currently disabled.' });
     }
 
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const email = String(req.body?.email || '').trim().toLowerCase();
     if (!email) {
       return res.status(400).json({ message: 'Email is required.' });
     }
@@ -145,7 +128,7 @@ export const resendVerificationEmail = async (req, res) => {
     await sendVerificationEmail(user, verificationToken);
 
     return res.status(200).json({
-      message: 'A new verification email has been sent. Check your inbox.'
+      message: 'If an unverified account exists for that email, a verification link will be sent.'
     });
   } catch (error) {
     console.error('Resending verification email failed:', error);
@@ -165,14 +148,12 @@ export const userLogin = async (req, res) => {
 
     const user = await User.findOne({ email: String(email).trim().toLowerCase() });
 
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
-    }
-
-    const isPasswordValid = await user.isPasswordCorrect(password);
+    const isPasswordValid = user
+      ? await user.isPasswordCorrect(password)
+      : await bcrypt.compare(password, UNUSED_PASSWORD_HASH) && false;
 
     if (!isPasswordValid) {
-      return res.status(401).json({ message: 'Invalid credentials' });
+      return res.status(401).json({ message: 'Incorrect email or password.' });
     }
 
     if (emailVerificationEnabled() && !user.isEmailVerified) {
@@ -181,7 +162,7 @@ export const userLogin = async (req, res) => {
       });
     }
 
-    const { accessToken, refreshToken } = await generateRefreshTokenandAccessToken(user._id);
+    const { accessToken, refreshToken } = await issueSession(user, res);
 
     const loggedInUser = user.toObject();
     PRIVATE_USER_FIELDS.forEach((field) => delete loggedInUser[field]);
@@ -190,8 +171,6 @@ export const userLogin = async (req, res) => {
     delete loggedInUser.updatedAt;
 
     return res.status(200)
-      .cookie('accessToken', accessToken, authCookieOptions)
-      .cookie('refreshToken', refreshToken, authCookieOptions)
       .json({
         user: loggedInUser,
         accessToken,
@@ -433,7 +412,7 @@ export const verifyEmail = async (req, res) => {
       return res.status(400).json({ message: 'Verification token is required.' });
     }
 
-    const hashedToken = crypto.createHash('sha256').update(String(token)).digest('hex');
+    const hashedToken = hashToken(token);
     const user = await User.findOne({
       emailVerificationToken: hashedToken,
       emailVerificationExpires: { $gt: Date.now() }

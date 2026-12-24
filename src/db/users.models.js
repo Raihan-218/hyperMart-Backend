@@ -6,8 +6,11 @@ import bcrypt from 'bcrypt';
 const Schema = mongoose.Schema;
 
 // Fields that must never be sent to a client.
-export const PRIVATE_USER_FIELDS = ['password', 'refreshToken', 'emailVerificationToken', 'emailVerificationExpires'];
+export const PRIVATE_USER_FIELDS = ['password', 'refreshToken', 'emailVerificationToken', 'emailVerificationExpires', 'passwordResetToken', 'passwordResetExpires', 'tokenVersion'];
 export const PUBLIC_USER_PROJECTION = PRIVATE_USER_FIELDS.map((field) => `-${field}`).join(' ');
+
+// Only hashes are stored, so a leaked database cannot be used to open emailed links.
+export const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
 
 export const addressSchema = new Schema({
   street: {
@@ -91,6 +94,17 @@ const userSchema = new Schema({
   emailVerifiedAt: {
     type: Date,
     default: null
+  },
+  passwordResetToken: {
+    type: String
+  },
+  passwordResetExpires: {
+    type: Date
+  },
+  // Stored in every access token. Raising it signs the user out everywhere.
+  tokenVersion: {
+    type: Number,
+    default: 0
   }
 }, {
   timestamps: true
@@ -125,6 +139,7 @@ userSchema.methods.generateAccessToken = function () {
 
   return jwt.sign({
     _id: this._id,
+    tokenVersion: this.tokenVersion,
     fullName: this.fullName,
     email: this.email,
     phoneNumber: this.phoneNumber
@@ -149,7 +164,7 @@ userSchema.methods.generateRefreshToken = function () {
 
 userSchema.methods.setEmailVerificationToken = function () {
   const token = crypto.randomBytes(32).toString('hex');
-  this.emailVerificationToken = crypto.createHash('sha256').update(token).digest('hex');
+  this.emailVerificationToken = hashToken(token);
   this.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
   return token;
 };
@@ -159,6 +174,22 @@ userSchema.methods.clearEmailVerificationToken = function () {
   this.emailVerificationToken = '';
   this.emailVerificationExpires = null;
   this.emailVerifiedAt = new Date();
+};
+
+userSchema.methods.setPasswordResetToken = function () {
+  const token = crypto.randomBytes(32).toString('hex');
+  this.passwordResetToken = hashToken(token);
+  this.passwordResetExpires = new Date(Date.now() + 60 * 60 * 1000);
+  return token;
+};
+
+// The new password is hashed by the save hook. Any unused reset link stops working too.
+userSchema.methods.setNewPassword = function (password) {
+  this.password = password;
+  this.tokenVersion += 1;
+  this.refreshToken = undefined;
+  this.passwordResetToken = undefined;
+  this.passwordResetExpires = undefined;
 };
 
 export const User = mongoose.model('User', userSchema);

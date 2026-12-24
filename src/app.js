@@ -6,6 +6,8 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const app = express();
+// Vercel's proxy adds the visitor's real IP address, which the rate limits need.
+if (process.env.VERCEL) app.set('trust proxy', 1);
 const configuredOrigins = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map((origin) => origin.trim())

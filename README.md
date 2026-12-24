@@ -188,6 +188,16 @@ CLOUDINARY_API_SECRET=your_api_secret
 RAZORPAY_KEY_ID=your_razorpay_key_id
 RAZORPAY_KEY_SECRET=your_razorpay_key_secret
 RAZORPAY_WEBHOOK_SECRET=a_long_random_text_you_choose
+
+# Used for the links in emails
+FRONTEND_URL=http://localhost:5173
+
+EMAIL_HOST=your_smtp_host
+EMAIL_PORT=587
+EMAIL_USER=your_smtp_user
+EMAIL_PASSWORD=your_smtp_password
+EMAIL_FROM=HyperMart <shop@example.com>
+EMAIL_VERIFICATION_ENABLED=false
 ```
 
 ---
@@ -214,6 +224,16 @@ http://localhost:5000
 
 ---
 
+# 🧪 Tests
+
+```bash
+npm test
+```
+
+The tests use a temporary MongoDB, a local mail server and a stand-in for Razorpay, so they never touch real data. The first run downloads MongoDB. GitHub runs them on every pull request and every push to `main`.
+
+---
+
 # 🔌 API Base URL
 
 ```bash id="n5oxwp"
@@ -229,6 +249,9 @@ http://localhost:5000
 | POST   | `/users/register` | Register user        |
 | POST   | `/users/login`    | Login user           |
 | POST   | `/users/logout`   | Logout user          |
+| POST   | `/users/forgot-password` | Email a password reset link |
+| POST   | `/users/reset-password` | Set a new password with `{ token, password }` |
+| POST   | `/users/change-password` | Change password with `{ currentPassword, newPassword }` |
 | GET    | `/users/wishlist` | Get authenticated user's wishlist |
 | POST   | `/users/wishlist/:productId` | Toggle a product in the wishlist |
 | DELETE | `/users/wishlist/:productId` | Remove a product from the wishlist |
@@ -237,6 +260,20 @@ http://localhost:5000
 | GET    | `/users/orders/:orderId` | One of the authenticated user's orders |
 | PUT    | `/users/profile`  | Update profile       |
 | DELETE | `/users/account`  | Delete account       |
+
+New passwords need at least 8 characters. A reset link works once and expires after 1 hour. Changing or resetting a password signs out every other device. Reset emails need the `EMAIL_` variables and `FRONTEND_URL`.
+
+**Rate limits:** requests over a limit get `429` with a `Retry-After` header. The limits are in `src/middleware/rateLimit.middleware.js`, and the counts are stored in MongoDB.
+
+| Action | Limit |
+| ------ | ----- |
+| Login | 10 per 15 minutes for one email from one IP address, 100 per 15 minutes per IP address |
+| Register | 30 per hour per IP address |
+| Forgot password, resend verification | 5 per hour per email for each, 30 per hour per IP address in total |
+| Reset password | 30 per hour per IP address |
+| Change password | 10 per 15 minutes per user |
+
+Visitor IP addresses are read from the proxy only on Vercel. On another host, set `trust proxy` in `src/app.js`, or all visitors will share one limit.
 
 ---
 
