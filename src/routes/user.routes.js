@@ -31,7 +31,7 @@ router.post('/forgot-password', emailLimits, forgotPassword);
 router.post('/reset-password', resetPasswordLimit, resetPassword);
 router.post('/change-password', verifyJWT, changePasswordLimit, changePassword);
 router.get('/verify-email', verifyEmail);
-router.post('/logout', verifyJWT, userLogOut);
+router.post('/logout', userLogOut);
 
 router.get('/profile', verifyJWT, userProfile);
 router.get('/me', verifyJWT, userProfile);

@@ -5,7 +5,7 @@ import bcrypt from 'bcrypt';
 
 const Schema = mongoose.Schema;
 
-// Fields that must never be sent to a client.
+// Fields that must never be sent to a client. Older accounts may still have a stored refreshToken.
 export const PRIVATE_USER_FIELDS = ['password', 'refreshToken', 'emailVerificationToken', 'emailVerificationExpires', 'passwordResetToken', 'passwordResetExpires', 'tokenVersion'];
 export const PUBLIC_USER_PROJECTION = PRIVATE_USER_FIELDS.map((field) => `-${field}`).join(' ');
 
@@ -68,9 +68,6 @@ const userSchema = new Schema({
     enum: ['user', 'admin', 'employee'],
     default: 'user'
   },
-  refreshToken: {
-    type: String
-  },
   address: {
     type: addressSchema,
     default: {}
@@ -101,7 +98,7 @@ const userSchema = new Schema({
   passwordResetExpires: {
     type: Date
   },
-  // Stored in every access token. Raising it signs the user out everywhere.
+  // Stored in every login token. Raising it signs the user out everywhere.
   tokenVersion: {
     type: Number,
     default: 0
@@ -149,7 +146,8 @@ userSchema.methods.generateRefreshToken = function () {
   }
 
   return jwt.sign({
-    _id: this._id
+    _id: this._id,
+    tokenVersion: this.tokenVersion
   }, secret, {
     expiresIn
   });
@@ -180,7 +178,6 @@ userSchema.methods.setPasswordResetToken = function () {
 userSchema.methods.setNewPassword = function (password) {
   this.password = password;
   this.tokenVersion += 1;
-  this.refreshToken = undefined;
   this.passwordResetToken = undefined;
   this.passwordResetExpires = undefined;
 };

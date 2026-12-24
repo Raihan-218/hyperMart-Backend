@@ -163,7 +163,7 @@ export const userLogin = async (req, res) => {
       });
     }
 
-    const { accessToken, refreshToken } = await issueSession(user, res);
+    const accessToken = issueSession(user, res);
 
     const loggedInUser = user.toObject();
     PRIVATE_USER_FIELDS.forEach((field) => delete loggedInUser[field]);
@@ -175,7 +175,6 @@ export const userLogin = async (req, res) => {
       .json({
         user: loggedInUser,
         accessToken,
-        refreshToken,
         message: 'User login successful'
       });
   } catch (error) {
@@ -184,15 +183,7 @@ export const userLogin = async (req, res) => {
   }
 };
 
-export const userLogOut = async (req, res) => {
-  await User.findByIdAndUpdate(req.user._id, {
-    $set: {
-      refreshToken: undefined
-    }
-  }, {
-    returnDocument: 'after'
-  });
-
+export const userLogOut = (req, res) => {
   return res.status(200)
     .clearCookie('accessToken', authCookieOptions)
     .clearCookie('refreshToken', authCookieOptions)

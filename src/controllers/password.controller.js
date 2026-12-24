@@ -85,7 +85,8 @@ export const changePassword = async (req, res) => {
         }
 
         user.setNewPassword(newPassword);
-        await issueSession(user, res); // Keeps this device signed in while others are signed out.
+        await user.save({ validateBeforeSave: false });
+        issueSession(user, res); // Keeps this device signed in while others are signed out.
 
         return res.status(200).json({ message: 'Password changed. Other devices have been signed out.' });
     } catch (error) {

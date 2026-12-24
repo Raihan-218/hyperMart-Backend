@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import jwt from 'jsonwebtoken';
 import { ADDRESS, api, createUser, mails, PASSWORD, User } from './helpers/shop.js';
 
 const NEW_PASSWORD = 'battery staple';
@@ -115,6 +116,63 @@ test('changing the password keeps this device signed in and signs out the others
     assert.equal((await api('GET', '/users/me', null, null, { Cookie: cookie })).status, 200);
     assert.equal((await api('GET', '/users/me', null, user.token)).status, 401);
     assert.equal((await login(user.email, NEW_PASSWORD)).status, 200);
+});
+
+const DAY = 24 * 60 * 60;
+const cookiesOf = (response) => Object.fromEntries(response.headers.getSetCookie().map((cookie) => {
+    const [, name, value, attributes] = cookie.match(/^(\w+)=([^;]*);?(.*)$/);
+    return [name, { value, maxAge: Number(attributes.match(/Max-Age=(\d+)/)?.[1]) }];
+}));
+const visit = (cookies) => api('GET', '/users/me', null, null, {
+    Cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; ')
+});
+
+test('customers stay signed in, and each renewal extends the session', async () => {
+    const user = await createUser();
+    const loggedIn = await login(user.email, PASSWORD);
+    assert.doesNotMatch(JSON.stringify(loggedIn.body), /refreshToken/, 'page scripts never see the long-lived token');
+    const { accessToken, refreshToken } = cookiesOf(loggedIn);
+    assert.ok(Math.abs(accessToken.maxAge - DAY) < 60 && Math.abs(refreshToken.maxAge - 2 * DAY) < 60, 'cookies outlive the browser');
+
+    const normal = await visit({ accessToken: accessToken.value, refreshToken: refreshToken.value });
+    assert.deepEqual([normal.status, normal.headers.getSetCookie().length], [200, 0]);
+
+    const expired = jwt.sign({ _id: user.id, tokenVersion: 0 }, process.env.AccessTokenSecret, { expiresIn: -10 });
+    for (const cookies of [{ refreshToken: refreshToken.value }, { accessToken: expired, refreshToken: refreshToken.value }]) {
+        const renewed = await visit(cookies);
+        assert.equal(renewed.status, 200);
+        assert.equal(renewed.body.user.email, user.email);
+        const next = cookiesOf(renewed);
+        assert.ok(next.refreshToken.maxAge > 2 * DAY - 60);
+        assert.equal((await visit({ accessToken: next.accessToken.value })).status, 200);
+    }
+    assert.equal((await visit({ accessToken: expired })).status, 401);
+});
+
+test('a session cannot be renewed after a password change, or with a token that is not valid', async () => {
+    const user = await createUser();
+    const { accessToken, refreshToken } = cookiesOf(await login(user.email, PASSWORD));
+    const sign = (claims, secret) => jwt.sign(claims, secret, { expiresIn: '1d' });
+    const invalid = {
+        'issued before renewals existed': sign({ _id: user.id }, process.env.RefreshTokenSecret),
+        'signed by someone else': sign({ _id: user.id, tokenVersion: 0 }, 'guess'),
+        'an access token': accessToken.value
+    };
+    for (const [reason, token] of Object.entries(invalid)) {
+        const response = await visit({ refreshToken: token });
+        assert.deepEqual([response.status, response.headers.getSetCookie().length], [401, 0], reason);
+    }
+
+    await api('POST', '/users/change-password', { currentPassword: PASSWORD, newPassword: NEW_PASSWORD }, accessToken.value);
+    assert.equal((await visit({ refreshToken: refreshToken.value })).status, 401);
+});
+
+test('logging out clears the cookies, even when the session has already ended', async () => {
+    const response = await api('POST', '/users/logout');
+    assert.equal(response.status, 200);
+    const cookies = response.headers.getSetCookie();
+    assert.equal(cookies.length, 2);
+    assert.ok(cookies.every((cookie) => /^(access|refresh)Token=;.*Expires=Thu, 01 Jan 1970/.test(cookie)));
 });
 
 test('sessions from before this feature stay valid until the password changes', async () => {

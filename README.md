@@ -179,7 +179,8 @@ AccessTokenSecret=your_access_token_secret
 AccessTokenExpiry=1d
 
 RefreshTokenSecret=your_refresh_token_secret
-RefreshTokenExpiry=7d
+# Customers stay signed in this long after their last visit
+RefreshTokenExpiry=30d
 
 CLOUDINARY_CLOUD_NAME=your_cloud_name
 CLOUDINARY_API_KEY=your_api_key
@@ -357,8 +358,8 @@ Product records provide `colors` (`[{ name, hex? }]`), `sizes` (string array), a
 
 Authentication uses:
 
-* Access Tokens
-* Refresh Tokens
+* Access tokens, which last for `AccessTokenExpiry`
+* Refresh tokens, which last for `RefreshTokenExpiry`. `verifyJWT` uses them to renew an expired session, so each visit extends it
 * HTTP-only cookies
 * Middleware-based route protection
 

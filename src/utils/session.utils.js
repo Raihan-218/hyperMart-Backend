@@ -1,16 +1,19 @@
+import jwt from 'jsonwebtoken';
+
 export const authCookieOptions = {
     httpOnly: true,
     secure: true,
     sameSite: 'none'
 };
 
-export const issueSession = async (user, res) => {
-    const accessToken = user.generateAccessToken();
-    const refreshToken = user.generateRefreshToken();
-    user.refreshToken = refreshToken;
-    await user.save({ validateBeforeSave: false });
+// A cookie lasts as long as its token, so closing the browser does not sign anyone out.
+const setTokenCookie = (res, name, token) => {
+    res.cookie(name, token, { ...authCookieOptions, maxAge: jwt.decode(token).exp * 1000 - Date.now() });
+};
 
-    res.cookie('accessToken', accessToken, authCookieOptions);
-    res.cookie('refreshToken', refreshToken, authCookieOptions);
-    return { accessToken, refreshToken };
+export const issueSession = (user, res) => {
+    const accessToken = user.generateAccessToken();
+    setTokenCookie(res, 'accessToken', accessToken);
+    setTokenCookie(res, 'refreshToken', user.generateRefreshToken());
+    return accessToken;
 };
